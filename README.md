@@ -308,7 +308,7 @@ tasks:
 | Tool                  | Description                                                            |
 |-----------------------|-------------------------------------------------------------------------|
 | `route_and_complete`  | Picks a model by the `taskType` parameter and completes the prompt. Uses the fallback model when needed. Optional `maxTokens` (integer 1-4096; a larger value is rejected). |
-| `list_models`         | Lists the task types in `config.yaml` and the models available from the server's `/models` endpoint (cached; optional `refresh` bypasses the cache; unreleased, see the limitations below). |
+| `list_models`         | Lists the task types in `config.yaml` and the models available from the server's `/models` endpoint (cached; optional `refresh` bypasses the cache; see the limitations below). |
 | `get_usage`           | Returns the state of usage and budget from LiteLLM/OpenRouter. Optional `includeRaw` (boolean, default `false`) adds the provider's raw response; see [`get_usage` and `includeRaw`](#get_usage-and-includeraw). |
 | `run_eval`            | Runs a JSON prompt set across several models and reports cost/latency/quality. |
 
@@ -321,7 +321,7 @@ tasks:
 | `litellm`                   | `{ "user_info": { ... } }` with only the fields `spend`, `max_budget`, `budget_duration` and `budget_reset_at` (a field appears only if LiteLLM returned it). Everything else in LiteLLM's `/user/info` response, such as `keys[]` metadata (key hash, `key_name`, `key_alias`), `user_id`, `team_id`, teams and `metadata`, is dropped. |
 | `openrouter`                | The unmodified `/credits` response. |
 
-**Breaking change (unreleased):** before, the LiteLLM `raw` was the unmodified `/user/info` response. Code that read `raw.keys`, `raw.teams` or `raw.user_id` now finds nothing; read `summary` instead. Older LiteLLM versions that return `spend` and `max_budget` at the top level are handled: those values are taken from the top level, and a field missing from `user_info` is filled in from there. See the [CHANGELOG](CHANGELOG.md).
+**Breaking change (0.2.0):** before, the LiteLLM `raw` was the unmodified `/user/info` response. Code that read `raw.keys`, `raw.teams` or `raw.user_id` now finds nothing; read `summary` instead. Older LiteLLM versions that return `spend` and `max_budget` at the top level are handled: those values are taken from the top level, and a field missing from `user_info` is filled in from there. See the [CHANGELOG](CHANGELOG.md).
 
 For the format of the eval prompt file, see the example
 [`examples/eval-prompts.example.json`](./examples/eval-prompts.example.json):
@@ -755,7 +755,7 @@ CONFIG_PATH=$PWD/config.example.yaml npx @tonyweckstrom/mcp-doctor --env CONFIG_
   `src/lib/limits.ts`. They cannot be changed with configuration or an
   environment variable, only by editing the code and rebuilding.
 - `list_models` fetches the available models from the server's `/models`
-  endpoint (unreleased, see the [CHANGELOG](CHANGELOG.md)). The result is
+  endpoint (since 0.2.0). The result is
   cached (`provider.modelsCacheTtlMs`, default 60 s) and the request times
   out after `provider.modelsTimeoutMs` (default 10 s), so a call can wait up
   to that long. If the fetch fails, the tool shows only the models from
