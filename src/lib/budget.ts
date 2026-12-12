@@ -1,10 +1,12 @@
 import { Db } from "./db.js";
 import { DAILY_TOKEN_BUDGET, budgetDay } from "./limits.js";
+import { varoita } from "./safeLog.js";
 
 export interface Reservation {
   /**
    * Korjaa varauksen toteutuneeseen käyttöön. Jos käyttöä ei tiedetä
-   * (usage puuttuu), varaus jää voimaan (fail closed).
+   * (usage puuttuu) tai korjauksen kirjaus epäonnistuu, varaus jää voimaan
+   * (fail closed). Ei koskaan heitä.
    */
   settle(actualTokens: number | undefined): void;
 }
@@ -22,7 +24,14 @@ export function createTokenBudget(db: Db): TokenBudget {
       return {
         settle(actual) {
           if (actual === undefined || !Number.isFinite(actual) || actual < 0) return;
-          db.adjustReservedTokens(day, Math.ceil(actual) - tokens);
+          // Korjaus tehdään vasta, kun maksullinen kutsu on jo onnistunut. Sen virhe (SQLITE_BUSY,
+          // vain luku -kanta) ei saa kaataa kutsua: muuten reititin tulkitsisi sen päämallin
+          // virheeksi ja kutsuisi varamallia turhaan. Varaus jää voimaan (fail closed).
+          try {
+            db.adjustReservedTokens(day, Math.ceil(actual) - tokens);
+          } catch (err) {
+            varoita("budget settle", err);
+          }
         },
       };
     },

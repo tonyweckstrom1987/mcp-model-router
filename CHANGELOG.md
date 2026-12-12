@@ -5,6 +5,9 @@ All notable changes are recorded in this file. The format follows the
 
 ## [Unreleased]
 
+### Fixed
+- A failure while correcting the daily token budget reservation after a successful call (for example `SQLITE_BUSY` or a read-only database) no longer fails the call. Previously the router treated it as a primary-model error and made an unnecessary paid call to the fallback model, discarding the answer it had already paid for. The reservation now stays in place (fail closed) and the error is written to stderr.
+
 ## [0.2.0] - 2026-12-05
 
 This release includes all changes made after 0.1.1, including the earlier planned 0.1.2, which was never published. It has breaking changes: see `get_usage` `raw` (Security) and `MCP_ALLOWED_HOSTS` in HTTP mode (Changed).

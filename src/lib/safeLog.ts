@@ -7,7 +7,7 @@ import type { CallLogRow, Db, EvalResultRow } from "./db.js";
  * kutsu), ja run_evalissa yksi kirjausvirhe kaatoi koko ajon muiden kutsujen jäädessä taustalle.
  * Virhe kirjoitetaan stderriin (ei stdoutiin: stdio-siirtotapa käyttää sitä protokollaan).
  */
-function varoita(mita: string, err: unknown): void {
+export function varoita(mita: string, err: unknown): void {
   const nimi = err instanceof Error ? err.name : typeof err;
   const viesti = err instanceof Error ? err.message : String(err);
   process.stderr.write(`mcp-model-router: ${mita} failed (${nimi}): ${viesti.slice(0, 200)}\n`);
