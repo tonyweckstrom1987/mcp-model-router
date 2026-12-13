@@ -5,6 +5,9 @@ All notable changes are recorded in this file. The format follows the
 
 ## [Unreleased]
 
+### Fixed
+- Three user-visible messages were still in Finnish in the published 0.2.0 package: the HTTP startup line (`streamable HTTP listening on http://…/mcp`) and two `list_models` warnings when the `/models` response is not JSON or has no `data` array. They are now in English like the rest of the output. Found by running the README "Quick start from npm" against the published package.
+
 ## [0.2.0] - 2026-12-05
 
 This release includes all changes made after 0.1.1, including the earlier planned 0.1.2, which was never published. It has breaking changes: see `get_usage` `raw` (Security) and `MCP_ALLOWED_HOSTS` in HTTP mode (Changed).

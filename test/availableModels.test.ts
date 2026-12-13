@@ -88,7 +88,14 @@ describe("mallilista /models-rajapinnasta", () => {
 
   it("hylkää vastauksen ilman data-taulukkoa", async () => {
     mockAgent.get(BASE).intercept({ path: "/models", method: "GET" }).reply(200, { foo: 1 });
-    await expect(fetchAvailableModels(makeConfig().provider)).rejects.toThrow(/data-taulukko/);
+    await expect(fetchAvailableModels(makeConfig().provider)).rejects.toThrow(/model list response has no data array/);
+  });
+
+  it("hylkää vastauksen, joka ei ole JSONia, englanninkielisellä viestillä", async () => {
+    mockAgent.get(BASE).intercept({ path: "/models", method: "GET" }).reply(200, "<html>ei json</html>");
+    const err = await fetchAvailableModels(makeConfig().provider).catch((e: Error) => e);
+    expect((err as Error).message).toMatch(/^model list response is not JSON \(\w+\)$/);
+    expect((err as Error).message).not.toContain("html");
   });
 
   it("aikakatkaisu antaa selkeän virheen", async () => {

@@ -52,6 +52,8 @@ describe("CLI startup: DNS rebinding protection in HTTP mode", () => {
     const run = await runCli("127.0.0.1");
     expect(run.listened).toBe(true);
     expect(run.stderr).not.toContain("DNS rebinding");
+    // The startup line is English like the rest of the CLI output.
+    expect(run.stderr).toMatch(/mcp-model-router: streamable HTTP listening on http:\/\/127\.0\.0\.1:\d+\/mcp/);
   }, 30_000);
 
   it("0.0.0.0 without MCP_ALLOWED_HOSTS exits non-zero with a clear message", async () => {
