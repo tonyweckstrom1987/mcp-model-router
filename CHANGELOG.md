@@ -5,6 +5,9 @@ All notable changes are recorded in this file. The format follows the
 
 ## [Unreleased]
 
+### Security
+- `npm run eval:anonymize` now also refuses to write a cassette that still contains a private or tailnet IPv4 address (10/8, 172.16/12, 192.168/16, 100.64/10, 127/8, 169.254/16), an `sk-` style key, or the original server address left in a response body (e.g. a LiteLLM error message). Before, only the request URL was replaced and only `ts.net`, `bearer` and `api key` were checked. The refusal names the reason but never prints the matched string. The script now exports `anonymizeCassette()` and has tests (`test/anonymizeCassette.test.ts`).
+
 ## [0.2.0] - 2026-12-05
 
 This release includes all changes made after 0.1.1, including the earlier planned 0.1.2, which was never published. It has breaking changes: see `get_usage` `raw` (Security) and `MCP_ALLOWED_HOSTS` in HTTP mode (Changed).

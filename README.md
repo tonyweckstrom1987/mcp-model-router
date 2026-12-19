@@ -347,8 +347,9 @@ to 20 prompts, and `test/cassettes/fi.baseline.json` holds the results computed 
 replays the responses without a network or a key and compares them to the baseline; CI runs it, so a
 regression in the evaluation logic (e.g. a change in the checks) fails CI. For a new recording (needs your own LiteLLM key, costs a few cents):
 set `EVALKIT_BASE_URL`, `EVALKIT_MODELS` and `LLM_API_KEY`, run `npm run eval:record` and then
-`npm run eval:anonymize`, which replaces the real address with a placeholder and refuses if the cassette contains `ts.net`
-or a string that looks like a key.
+`npm run eval:anonymize`, which replaces the real address with a placeholder and refuses if the cassette contains `ts.net`,
+a string that looks like a key (`Bearer`, `api_key`, `sk-…`), a private or tailnet IPv4 address, or the original server
+address anywhere else (for example in a recorded error message).
 
 ### Running evals (`run_eval`)
 
