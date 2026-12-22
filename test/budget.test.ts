@@ -22,8 +22,31 @@ describe("estimateInputTokens", () => {
     expect(estimateInputTokens([{ content: "abc" }, { content: "abcd" }, { content: "" }])).toBe(5 + 6 + 4);
   });
 
-  it("laskee merkit (UTF-16-yksiköt), ei tavuja", () => {
-    expect(estimateInputTokens([{ content: "äää" }])).toBe(1 + 4);
+  it("laskee muut kuin ASCII-merkit UTF-8-tavuina (yläraja tavutason BPE:lle)", () => {
+    expect(estimateInputTokens([{ content: "äää" }])).toBe(6 + 4);
+    expect(estimateInputTokens([{ content: "日本語" }])).toBe(9 + 4);
+    expect(estimateInputTokens([{ content: "😀" }])).toBe(4 + 4);
+  });
+
+  it("sekateksti: ASCII / 3 ylöspäin + muiden merkkien tavut", () => {
+    expect(estimateInputTokens([{ content: "abcä" }])).toBe(1 + 2 + 4);
+  });
+
+  it("yksinäinen surrogaatti lasketaan 3 tavuksi (U+FFFD)", () => {
+    expect(estimateInputTokens([{ content: "\uD800" }])).toBe(3 + 4);
+  });
+
+  it("arvio ei koskaan alita UTF-8-tavumäärää muille kuin ASCII-merkeille (CJK-kehote ei ohita päivärajaa)", () => {
+    const cjk = "漢".repeat(300_000);
+    expect(estimateInputTokens([{ content: cjk }])).toBeGreaterThanOrEqual(Buffer.byteLength(cjk, "utf8"));
+  });
+
+  it("päiväraja pysäyttää CJK-kehotteen, jonka vanha arvio (merkit / 3) olisi päästänyt läpi", () => {
+    const db = new Db(":memory:");
+    const budget = createTokenBudget(db);
+    const cjk = "漢".repeat(Math.floor(DAILY_TOKEN_BUDGET / 2));
+    expect(() => budget.reserve(estimateInputTokens([{ content: cjk }]))).toThrow(LimitExceededError);
+    db.close();
   });
 });
 

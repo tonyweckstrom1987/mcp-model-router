@@ -5,6 +5,9 @@ All notable changes are recorded in this file. The format follows the
 
 ## [Unreleased]
 
+### Fixed
+- The daily token budget's input estimate counted characters / 3, so a prompt in Chinese, Japanese or emoji was underestimated 3–6× and a call could pass the pre-call budget check and overshoot the daily cap. Non-ASCII characters are now counted as their UTF-8 bytes (an upper bound for byte-level BPE tokenizers); ASCII text is estimated as before.
+
 ## [0.2.0] - 2026-12-05
 
 This release includes all changes made after 0.1.1, including the earlier planned 0.1.2, which was never published. It has breaking changes: see `get_usage` `raw` (Security) and `MCP_ALLOWED_HOSTS` in HTTP mode (Changed).
