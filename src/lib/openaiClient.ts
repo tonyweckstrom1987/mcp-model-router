@@ -45,6 +45,29 @@ export function authHeaders(apiKey?: string): Record<string, string> {
   return apiKey ? { authorization: `Bearer ${apiKey}` } : {};
 }
 
+interface UsageCounts {
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+}
+
+function isTokenCount(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0;
+}
+
+/**
+ * Toteutunut tokenimäärä vain, kun se tiedetään: total_tokens tai sekä prompt_tokens että
+ * completion_tokens. Muuten undefined, jolloin päivärajan varaus jää voimaan (fail closed).
+ */
+export function knownTotalTokens(usage: UsageCounts | undefined): number | undefined {
+  if (!usage) return undefined;
+  if (isTokenCount(usage.totalTokens)) return usage.totalTokens;
+  if (isTokenCount(usage.promptTokens) && isTokenCount(usage.completionTokens)) {
+    return usage.promptTokens + usage.completionTokens;
+  }
+  return undefined;
+}
+
 export async function callChatCompletion(opts: CallChatCompletionOptions): Promise<ChatCompletionResult> {
   // 1) Kattotarkistus ennen mitään muuta: liian suurta max_tokensia ei pienennetä hiljaa, vaan kutsu hylätään.
   if (opts.maxTokens !== undefined) {
@@ -105,7 +128,8 @@ export async function callChatCompletion(opts: CallChatCompletionOptions): Promi
       : undefined;
 
     // 3) Korjaa varaus toteutuneeseen käyttöön; ilman usagea varaus jää voimaan.
-    reservation.settle(usage ? (usage.totalTokens ?? (usage.promptTokens ?? 0) + (usage.completionTokens ?? 0)) : undefined);
+    // Vajaa usage (esim. {} tai pelkkä completion_tokens) ei ole tunnettu käyttö: muuten varaus vapautuisi (fail open).
+    reservation.settle(knownTotalTokens(usage));
 
     // Tyhjä, pelkkää whitespacea oleva tai puuttuva (myös katkaistu tyhjäksi) vastaus ei ole onnistuminen.
     if (text.trim() === "") {

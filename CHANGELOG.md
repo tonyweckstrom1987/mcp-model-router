@@ -5,6 +5,9 @@ All notable changes are recorded in this file. The format follows the
 
 ## [Unreleased]
 
+### Security
+- The daily token budget no longer fails open when the provider returns incomplete usage. Before, a response with `usage: {}` or only `completion_tokens` settled the reservation to 0 or to the partial count, releasing the reserved input estimate and `max_tokens`, so repeated calls could exceed `DAILY_TOKEN_BUDGET`. Now the reservation is corrected only when `total_tokens`, or both `prompt_tokens` and `completion_tokens`, are non-negative finite numbers; otherwise it stays in place (`knownTotalTokens`, `test/usageFailClosed.test.ts`).
+
 ## [0.2.0] - 2026-12-05
 
 This release includes all changes made after 0.1.1, including the earlier planned 0.1.2, which was never published. It has breaking changes: see `get_usage` `raw` (Security) and `MCP_ALLOWED_HOSTS` in HTTP mode (Changed).
