@@ -842,6 +842,16 @@ CONFIG_PATH=$PWD/config.example.yaml npx @tonyweckstrom/mcp-doctor --env CONFIG_
   per-agent credentials, no token rotation at run time), and the server does
   not encrypt traffic itself (HTTP does not encrypt the token), so traffic may
   travel only through `127.0.0.1` or Tailscale.
+- HTTP mode has no sessions, so a cancellation (or a client-side timeout) is
+  matched to the running call by client address and JSON-RPC request id. It
+  stops the model call only when exactly one running request from that address
+  has that id. Clients count ids from zero, so two clients on the same host, or
+  behind one reverse proxy, often use the same id at the same time; then
+  nothing is cancelled and the model calls run to the end (and are billed). In
+  a rare race a late cancellation from one such client can stop another
+  client's call with the same id; that client then gets no answer and sees its
+  own timeout. Give each client its own address (for example one Tailscale
+  node per agent) if this matters. stdio mode has no such limit.
 - The daily budget is token-based and covers only calls made through this
   server; it does not know about consumption by other LiteLLM/OpenRouter
   clients (`get_usage` shows it).

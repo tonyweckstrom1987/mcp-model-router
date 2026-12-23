@@ -7,6 +7,7 @@ import {
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { assertValidAuthToken, bearerAuth } from "./auth.js";
+import { InFlightRequests, classifyBody } from "./inFlight.js";
 
 export interface HttpTransportOptions {
   host: string;
@@ -88,19 +89,32 @@ export function startHttpTransport(createServer: () => McpServer, options: HttpT
     res.status(200).json({ status: "ok" });
   });
 
+  // Stateless mode has no sessions, so a cancellation arrives as its own POST
+  // on a fresh server object. This registry lets it stop the original request
+  // (see inFlight.ts for the matching rule and its limits).
+  const inFlight = new InFlightRequests();
+
   app.post("/mcp", async (req, res) => {
+    const address = req.socket.remoteAddress ?? "unknown";
+    const { requestIds, cancelledIds } = classifyBody(req.body);
+    for (const id of cancelledIds) inFlight.cancel(address, id);
     const server = createServer();
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    const unregister: Array<() => void> = [];
     // Siivous rekisteröidään ennen connectia, jotta se laukeaa myös, jos
     // yhteys sulkeutuu kesken käsittelyn tai käsittely heittää (löydös 8).
     let closed = false;
     const cleanup = () => {
       if (closed) return;
       closed = true;
+      for (const remove of unregister) remove();
+      // Closing the transport makes the SDK abort the request handlers, and
+      // the handlers pass that signal on to the provider call.
       void transport.close().catch(() => {});
       void server.close().catch(() => {});
     };
     res.on("close", cleanup);
+    for (const id of requestIds) unregister.push(inFlight.add(address, id, cleanup));
     try {
       await server.connect(transport);
       await transport.handleRequest(req, res, req.body);

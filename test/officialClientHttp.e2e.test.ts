@@ -236,12 +236,11 @@ describe("official MCP client over Streamable HTTP, fake provider", () => {
     expect(provider.calls.map((c) => c.model)).toEqual(["slow"]);
   });
 
-  // KNOWN GAP (found by this test, 23 Dec 2026): in the stateless HTTP transport every POST gets a new
-  // server instance. The client sends `notifications/cancelled` as its own POST, so it reaches a server
-  // that has never seen the request, and the provider call of the original POST runs to the end (and is
-  // billed). Over stdio and the in-memory transport cancellation works (test/cancellation.test.ts).
-  // `it.fails` keeps CI green while the gap exists and turns red when it is fixed: then make it a plain `it`.
-  it.fails("KNOWN GAP: cancelling over stateless HTTP also aborts the provider request", async () => {
+  // Found by this test on 23 Dec 2026: in the stateless HTTP transport every POST gets a new server
+  // instance, and the client sends `notifications/cancelled` as its own POST, so it used to reach a
+  // server that had never seen the request and the provider call ran to the end (and was billed).
+  // The transport now keeps a registry of in-flight requests (src/transport/inFlight.ts).
+  it("cancelling over stateless HTTP also aborts the provider request", async () => {
     const ac = new AbortController();
     const call = client.callTool({ name: "route_and_complete", arguments: { taskType: "slow", prompt: "hi" } }, undefined, {
       signal: ac.signal,
@@ -254,6 +253,96 @@ describe("official MCP client over Streamable HTTP, fake provider", () => {
     const abortDeadline = Date.now() + 1500;
     while (provider.aborted.length < 1 && Date.now() < abortDeadline) await sleep(20);
     expect(provider.aborted).toEqual(["slow"]);
+  });
+
+  it("a client-side timeout also stops the provider request", async () => {
+    const call = client.callTool({ name: "route_and_complete", arguments: { taskType: "slow", prompt: "hi" } }, undefined, {
+      timeout: 400,
+    });
+    await expect(call).rejects.toThrow();
+    const abortDeadline = Date.now() + 1500;
+    while (provider.aborted.length < 1 && Date.now() < abortDeadline) await sleep(20);
+    expect(provider.aborted).toEqual(["slow"]);
+    // The fallback model is not started for a cancelled call.
+    expect(provider.calls.map((c) => c.model)).toEqual(["slow"]);
+  });
+
+  it("two requests with the same id from the same address: a cancellation stops neither", async () => {
+    const post = (body: unknown, signal?: AbortSignal) =>
+      fetch(router.url, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${TOKEN}`,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify(body),
+        signal,
+      });
+    const callBody = {
+      jsonrpc: "2.0",
+      id: 41,
+      method: "tools/call",
+      params: { name: "route_and_complete", arguments: { taskType: "slow", prompt: "hi" } },
+    };
+    const hangUp = new AbortController();
+    const first = post(callBody, hangUp.signal).catch(() => undefined);
+    const second = post(callBody, hangUp.signal).catch(() => undefined);
+    const deadline = Date.now() + 5000;
+    while (provider.calls.length < 2 && Date.now() < deadline) await sleep(20);
+    expect(provider.calls.map((c) => c.model)).toEqual(["slow", "slow"]);
+
+    const cancel = await post({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 41 } });
+    expect(cancel.status).toBe(202);
+    await sleep(400);
+    expect(provider.aborted).toEqual([]);
+
+    // A cancellation for an id nobody uses is accepted and changes nothing.
+    const unknown = await post({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 999999 } });
+    expect(unknown.status).toBe(202);
+    await sleep(100);
+    expect(provider.aborted).toEqual([]);
+
+    // Hanging up still stops both calls (the path that worked before).
+    hangUp.abort();
+    await Promise.all([first, second]);
+    const abortDeadline = Date.now() + 1500;
+    while (provider.aborted.length < 2 && Date.now() < abortDeadline) await sleep(20);
+    expect(provider.aborted).toEqual(["slow", "slow"]);
+  });
+
+  it("one raw request: a cancellation from the same address stops it", async () => {
+    const headers = {
+      authorization: `Bearer ${TOKEN}`,
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+    };
+    const pending = fetch(router.url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: "raw-1",
+        method: "tools/call",
+        params: { name: "route_and_complete", arguments: { taskType: "slow", prompt: "hi" } },
+      }),
+    })
+      .then((r) => r.text())
+      .catch(() => "");
+    const deadline = Date.now() + 5000;
+    while (provider.calls.length < 1 && Date.now() < deadline) await sleep(20);
+    const cancel = await fetch(router.url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: "raw-1" } }),
+    });
+    expect(cancel.status).toBe(202);
+    const abortDeadline = Date.now() + 1500;
+    while (provider.aborted.length < 1 && Date.now() < abortDeadline) await sleep(20);
+    expect(provider.aborted).toEqual(["slow"]);
+    // The original POST ends without an answer, and the fallback model is not called.
+    expect(await pending).not.toContain("answer from");
+    expect(provider.calls.map((c) => c.model)).toEqual(["slow"]);
   });
 
   it("the client still works after a cancelled call", async () => {
