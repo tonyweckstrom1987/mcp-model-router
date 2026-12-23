@@ -58,14 +58,37 @@ function isTokenCount(v: unknown): v is number {
 /**
  * Toteutunut tokenimäärä vain, kun se tiedetään: total_tokens tai sekä prompt_tokens että
  * completion_tokens. Muuten undefined, jolloin päivärajan varaus jää voimaan (fail closed).
+ *
+ * Nolla ei ole tunnettu käyttö: jokaisessa kutsussa on vähintään yksi viesti, joten oikea
+ * kulutus on aina yli 0. Tarjoaja, joka raportoi nollia (usage-laskenta pois päältä), vapauttaisi
+ * muuten jokaisen varauksen kokonaan. Jos total ja osien summa ovat ristiriidassa, käytetään suurempaa.
  */
 export function knownTotalTokens(usage: UsageCounts | undefined): number | undefined {
   if (!usage) return undefined;
-  if (isTokenCount(usage.totalTokens)) return usage.totalTokens;
-  if (isTokenCount(usage.promptTokens) && isTokenCount(usage.completionTokens)) {
-    return usage.promptTokens + usage.completionTokens;
-  }
-  return undefined;
+  const total = isTokenCount(usage.totalTokens) ? usage.totalTokens : undefined;
+  const sum =
+    isTokenCount(usage.promptTokens) && isTokenCount(usage.completionTokens)
+      ? usage.promptTokens + usage.completionTokens
+      : undefined;
+  const known = total !== undefined && sum !== undefined ? Math.max(total, sum) : (total ?? sum);
+  return known !== undefined && known > 0 ? known : undefined;
+}
+
+/**
+ * HTTP-tilat, joilla OpenAI-yhteensopiva rajapinta hylkää pyynnön ennen kuin malli tuottaa
+ * mitään (virheellinen pyyntö, tunnistus, saldo, tuntematon malli, liian suuri pyyntö, nopeusraja).
+ * Näistä ei synny tokenikulua, joten varaus vapautetaan. 408, 409 ja kaikki 5xx jäävät pois:
+ * niissä ei tiedetä, ehtikö malli jo työskennellä.
+ */
+const NOT_PROCESSED_STATUSES: ReadonlySet<number> = new Set([400, 401, 402, 403, 404, 413, 422, 429]);
+
+/** Yhteysvirheet, joissa pyyntö ei päässyt perille: portti kiinni tai nimi ei ratkea. */
+const NOT_SENT_ERROR_CODES: ReadonlySet<string> = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN"]);
+
+function wasNotSent(err: unknown): boolean {
+  if (!(err instanceof TypeError)) return false;
+  const code = (err.cause as { code?: unknown } | undefined)?.code;
+  return typeof code === "string" && NOT_SENT_ERROR_CODES.has(code);
 }
 
 export async function callChatCompletion(opts: CallChatCompletionOptions): Promise<ChatCompletionResult> {
@@ -83,7 +106,8 @@ export async function callChatCompletion(opts: CallChatCompletionOptions): Promi
     throw new Error(`timeoutMs must be an integer between 1 and ${MAX_TIMEOUT_MS}; no call made`);
   }
 
-  // 2) Varaus ENNEN kutsua: syötteen arvio + max_tokens. Epäonnistunut kutsu ei vapauta varausta.
+  // 2) Varaus ENNEN kutsua: syötteen arvio + max_tokens. Epäonnistunut kutsu ei vapauta varausta,
+  // paitsi kun on varmaa, ettei pyyntöä käsitelty (ks. NOT_PROCESSED_STATUSES ja wasNotSent).
   const reservation = opts.budget.reserve(estimateInputTokens(opts.messages) + maxTokens);
 
   const url = joinUrl(opts.baseUrl, "/chat/completions");
@@ -108,6 +132,7 @@ export async function callChatCompletion(opts: CallChatCompletionOptions): Promi
 
     if (!res.ok) {
       const body = await res.text().catch(() => "");
+      if (NOT_PROCESSED_STATUSES.has(res.status)) reservation.settle(0);
       throw new Error(`Request to model '${opts.model}' failed (${res.status} ${res.statusText}): ${body.slice(0, 500)}`);
     }
 
@@ -141,6 +166,7 @@ export async function callChatCompletion(opts: CallChatCompletionOptions): Promi
     if (err instanceof Error && err.name === "AbortError") {
       throw new Error(`Request to model '${opts.model}' timed out (${timeoutMs} ms)`);
     }
+    if (wasNotSent(err)) reservation.settle(0);
     throw err;
   } finally {
     clearTimeout(timeout);

@@ -739,8 +739,12 @@ input estimate + `max_tokens` is reserved from the SQLite `token_budget` table
 in a `BEGIN IMMEDIATE` transaction (the check and the reservation are
 indivisible, so parallel calls cannot bypass the limit). After the call the
 reservation is corrected to the `usage` value of the response. If `usage` is
-missing, the reservation stays in effect. A failed and an empty response
-consume budget. Exceeding the budget does not trigger the fallback model.
+missing, incomplete or zero, the reservation stays in effect. A failed and
+an empty response consume budget, except when the provider certainly did no
+model work: HTTP 400, 401, 402, 403, 404, 413, 422 or 429, or a connection
+that was refused or whose host name did not resolve. Timeouts, other
+connection errors, HTTP 408, 409 and 5xx keep the reservation. Exceeding the
+budget does not trigger the fallback model.
 Changing the limit requires a code change.
 
 **Empty responses.** An empty, whitespace-only or missing response is the
@@ -777,10 +781,16 @@ CONFIG_PATH=$PWD/config.example.yaml npx @tonyweckstrom/mcp-doctor --env CONFIG_
   clients (`get_usage` shows it).
 - The input token count is an estimate (character count / 3); the reservation
   is corrected to the actual `usage` value only after the call.
-- A failed or empty model call is not refunded: the reservation made before
-  the call (input estimate + `max_tokens`) stays in the daily budget, and so
-  does the reservation of a successful call whose response has no `usage`
-  field.
+- A failed or empty model call is not refunded when the model may have
+  worked (timeout, connection lost mid-request, HTTP 408, 409 or 5xx, empty
+  response): the reservation made before the call (input estimate +
+  `max_tokens`) stays in the daily budget. With the default `max_tokens` that
+  is about 4,100 tokens per call, so roughly 240 such failures in one day fill
+  the budget and the router then refuses calls until midnight
+  (`Europe/Helsinki`). Requests the provider rejected outright (HTTP 400, 401,
+  402, 403, 404, 413, 422, 429) or that never arrived are refunded. The
+  reservation of a successful call also stays when its response has no `usage`
+  field or reports zero tokens.
 - The cost limits (1,000,000 tokens per day, `max_tokens` 4096, 200 calls per
   `run_eval`, the `Europe/Helsinki` day boundary) are constants in
   `src/lib/limits.ts`. They cannot be changed with configuration or an

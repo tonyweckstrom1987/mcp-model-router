@@ -68,8 +68,9 @@ describe("vajaa usage ei vapauta päivärajan varausta (fail closed)", () => {
 });
 
 describe("knownTotalTokens", () => {
-  it("palauttaa totalin, kun se on ei-negatiivinen äärellinen luku", () => {
-    expect(knownTotalTokens({ totalTokens: 0 })).toBe(0);
+  it("palauttaa totalin, kun se on positiivinen äärellinen luku", () => {
+    // Nolla ei ole tunnettu käyttö: ks. test/budgetZeroUsageAndUnprocessed.test.ts.
+    expect(knownTotalTokens({ totalTokens: 0 })).toBeUndefined();
     expect(knownTotalTokens({ totalTokens: 42, promptTokens: 1 })).toBe(42);
   });
 
