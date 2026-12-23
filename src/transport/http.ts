@@ -23,6 +23,12 @@ export interface HttpTransportOptions {
   onListenError?: (err: Error) => void;
 }
 
+/**
+ * Maximum size of a JSON request body on /mcp (Express default, now explicit).
+ * Larger bodies get HTTP 413 with a message that states the limit.
+ */
+export const MAX_REQUEST_BODY_BYTES = 100 * 1024;
+
 /** Osoitteet, joilla SDK:n localhostHostValidation riittää DNS rebinding -suojaksi. */
 export const LOCALHOST_HOSTS: readonly string[] = ["127.0.0.1", "localhost", "::1"];
 
@@ -76,7 +82,7 @@ export function startHttpTransport(createServer: () => McpServer, options: HttpT
   // Tunnistus ajetaan ennen body-jäsennystä: tunnistamattoman pyynnön bodya
   // ei lueta eikä jäsennetä lainkaan.
   app.use("/mcp", bearerAuth(authToken));
-  app.use("/mcp", express.json());
+  app.use("/mcp", express.json({ limit: MAX_REQUEST_BODY_BYTES }));
 
   app.get("/healthz", (_req, res) => {
     res.status(200).json({ status: "ok" });
@@ -131,6 +137,17 @@ export function startHttpTransport(createServer: () => McpServer, options: HttpT
     const status = typeof (err as { status?: unknown })?.status === "number" ? (err as { status: number }).status : 500;
     if ((err as { type?: unknown })?.type === "entity.parse.failed") {
       res.status(400).json({ jsonrpc: "2.0", error: { code: -32700, message: "Parse error" }, id: null });
+      return;
+    }
+    if ((err as { type?: unknown })?.type === "entity.too.large") {
+      res.status(413).json({
+        jsonrpc: "2.0",
+        error: {
+          code: -32600,
+          message: `Request body too large: the limit is ${MAX_REQUEST_BODY_BYTES} bytes (${MAX_REQUEST_BODY_BYTES / 1024} KB)`,
+        },
+        id: null,
+      });
       return;
     }
     if (status >= 400 && status < 500) {

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { assertDnsRebindingProtection, DnsRebindingConfigError, startHttpTransport } from "../src/transport/http.js";
+import { assertDnsRebindingProtection, DnsRebindingConfigError, MAX_REQUEST_BODY_BYTES, startHttpTransport } from "../src/transport/http.js";
 
 const TOKEN = "h".repeat(32) + "-http-transport-test";
 const INIT = {
@@ -51,6 +51,23 @@ describe("HTTP: tunnistus ennen JSON-jäsennystä (katselmointi 28.10., löydös
   it("tunnistamaton liian suuri body -> 401 eikä 413 (bodya ei lueta)", async () => {
     const res = await postRaw(base, JSON.stringify({ x: "a".repeat(200_000) }));
     expect(res.status).toBe(401);
+  });
+
+  it("authenticated body over the limit -> 413 with a message that states the limit", async () => {
+    const res = await postRaw(base, JSON.stringify({ ...INIT, params: { ...INIT.params, pad: "x".repeat(150_000) } }), {
+      authorization: `Bearer ${TOKEN}`,
+    });
+    expect(res.status).toBe(413);
+    const body = (await res.json()) as { error: { code: number; message: string } };
+    expect(body.error.code).toBe(-32600);
+    expect(body.error.message).toBe("Request body too large: the limit is 102400 bytes (100 KB)");
+  });
+
+  it("authenticated body just under the limit is accepted", async () => {
+    const msg = JSON.stringify({ ...INIT, params: { ...INIT.params, pad: "" } });
+    const pad = "x".repeat(MAX_REQUEST_BODY_BYTES - msg.length);
+    const res = await postRaw(base, JSON.stringify({ ...INIT, params: { ...INIT.params, pad } }), { authorization: `Bearer ${TOKEN}` });
+    expect(res.status).toBe(200);
   });
 
   it("tunnistettu pyyntö virheellisellä JSONilla -> 400 JSON-RPC parse error ilman pinojälkeä", async () => {

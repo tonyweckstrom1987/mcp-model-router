@@ -3,7 +3,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { startHttpTransport } from "../src/transport/http.js";
-import { assertValidAuthToken, tokensMatch } from "../src/transport/auth.js";
+import { AuthTokenConfigError, assertValidAuthToken, tokensMatch } from "../src/transport/auth.js";
 
 const TOKEN = "t".repeat(16) + "k".repeat(16) + "-secret-for-tests";
 const INIT = {
@@ -92,6 +92,18 @@ describe("tokenin konfigurointi (fail closed)", () => {
       expect(() =>
         startHttpTransport(() => new McpServer({ name: "t", version: "0" }), { host: "127.0.0.1", port: 0, authToken: bad }),
       ).toThrow(/MCP_AUTH_TOKEN/);
+    }
+  });
+
+  it("rejects a token with whitespace or control characters without echoing it", () => {
+    for (const bad of [`${"a".repeat(20)} ${"b".repeat(20)}`, `${"c".repeat(40)}\n`, `${"d".repeat(40)}\t`, `${"e".repeat(20)}\u0000${"f".repeat(20)}`]) {
+      expect(() => assertValidAuthToken(bad)).toThrow(AuthTokenConfigError);
+      try {
+        assertValidAuthToken(bad);
+      } catch (err) {
+        expect((err as Error).message).toMatch(/whitespace or control characters/);
+        expect((err as Error).message).not.toContain(bad.slice(0, 20));
+      }
     }
   });
 

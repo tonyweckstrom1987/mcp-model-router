@@ -199,11 +199,11 @@ Environment variables (example values, no secrets in the repository):
 | `USAGE_BASE_URL`    | Base URL of the usage API (usually the same as `LLM_BASE_URL`)  | `http://localhost:4000`   |
 | `USAGE_API_KEY`     | Key for the usage API                                          | (empty)                   |
 | `CONFIG_PATH`       | Path to the `config.yaml` file                                 | `config.yaml`              |
-| `DB_PATH`           | Path to the SQLite file (a relative path is resolved against the process working directory) | `./data/mcp-model-router.sqlite` |
+| `DB_PATH`           | Path to the SQLite file (a relative path is resolved against the process working directory; missing directories are created, and if that fails, startup stops with a one-line error) | `./data/mcp-model-router.sqlite` |
 | `MCP_TRANSPORT`     | `stdio` or `http`                                              | `stdio`                    |
 | `MCP_HTTP_HOST`     | Bind address of the HTTP transport                              | `127.0.0.1`                |
-| `MCP_HTTP_PORT`     | Port of the HTTP transport (default changed to 3100 because 3000 is often taken, e.g. by Open WebUI) | `3100`                     |
-| `MCP_AUTH_TOKEN`    | **Required in HTTP mode**: Bearer token for the `/mcp` endpoint, at least 32 characters. The server does not start without it | (not set) |
+| `MCP_HTTP_PORT`     | Port of the HTTP transport, an integer from 0 to 65535 (default changed to 3100 because 3000 is often taken, e.g. by Open WebUI). Any other value stops startup with a one-line error | `3100`                     |
+| `MCP_AUTH_TOKEN`    | **Required in HTTP mode**: Bearer token for the `/mcp` endpoint, at least 32 characters, no whitespace or control characters. The server does not start without it | (not set) |
 | `EVAL_DIR`          | The only directory `run_eval` reads prompt files from (`.json` only). Without it `run_eval` refuses | (not set) |
 | `MCP_ALLOWED_HOSTS` | Comma-separated list of allowed host names in the Host header, without port (DNS rebinding protection). **Required in HTTP mode when `MCP_HTTP_HOST` is not `127.0.0.1`, `localhost` or `::1`**; the server does not start without it | (not set)      |
 
@@ -718,8 +718,15 @@ credit limits) as the real spending ceiling.
 **Bearer authentication (`MCP_AUTH_TOKEN`).** In HTTP mode `/mcp` (POST, GET,
 DELETE) requires the header `Authorization: Bearer <token>`.
 
-- The server **does not start** in HTTP mode if `MCP_AUTH_TOKEN` is missing or
-  shorter than 32 characters. Create a token with e.g. `openssl rand -hex 32`.
+- The server **does not start** in HTTP mode if `MCP_AUTH_TOKEN` is missing,
+  shorter than 32 characters, or contains whitespace or control characters
+  (for example a trailing newline from the env file). Such a token could never
+  match the `Bearer` header. Create a token with e.g. `openssl rand -hex 32`.
+- **Request body limit: 100 KB** (`MAX_REQUEST_BODY_BYTES` in
+  `src/transport/http.ts`, 102400 bytes). A larger authenticated request gets
+  HTTP 413 with the JSON-RPC message `Request body too large: the limit is
+  102400 bytes (100 KB)`. Authentication runs before the body is read, so an
+  unauthenticated request gets 401 and its body is never parsed.
 - A missing header, a wrong scheme and a wrong token all give exactly the same
   401 response, which does not reveal the reason. The comparison is
   constant-time (`crypto.timingSafeEqual` on SHA-256 digests, so inputs of

@@ -4,13 +4,34 @@ import type { NextFunction, Request, Response } from "express";
 /** Tokenin vähimmäispituus. Vakio koodissa, ei ympäristömuuttujaa. */
 export const MIN_AUTH_TOKEN_LENGTH = 32;
 
+/** Startup error for an unusable MCP_AUTH_TOKEN. The message never contains the token. */
+export class AuthTokenConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AuthTokenConfigError";
+  }
+}
+
 /**
- * Tarkistaa, että tokeni on asetettu ja riittävän pitkä. Virheilmoitus ei
- * sisällä tokenia eikä sen pituutta.
+ * Whitespace or control characters. A Bearer token with these can never match,
+ * because the Authorization header is parsed as `Bearer <non-space characters>`.
+ */
+const INVALID_TOKEN_CHARS = /[\s\p{Cc}]/u;
+
+/**
+ * Checks that the token is set, long enough and free of whitespace and control
+ * characters. The error message contains neither the token nor its length.
  */
 export function assertValidAuthToken(token: string | undefined): string {
   if (token === undefined || token.length < MIN_AUTH_TOKEN_LENGTH) {
-    throw new Error(`MCP_AUTH_TOKEN is missing or shorter than ${MIN_AUTH_TOKEN_LENGTH} characters; HTTP mode will not start without it`);
+    throw new AuthTokenConfigError(
+      `MCP_AUTH_TOKEN is missing or shorter than ${MIN_AUTH_TOKEN_LENGTH} characters; HTTP mode will not start without it`,
+    );
+  }
+  if (INVALID_TOKEN_CHARS.test(token)) {
+    throw new AuthTokenConfigError(
+      "MCP_AUTH_TOKEN contains whitespace or control characters (check the env file for a trailing newline or stray spaces); HTTP mode will not start",
+    );
   }
   return token;
 }
