@@ -2,10 +2,17 @@
 // It answers POST /chat/completions with a canned reply that names the model
 // it was asked for, and GET /models with a fixed model list. Any model whose
 // id contains "unavailable" gets HTTP 503, which lets the demo show the
-// router's fallback. Nothing leaves the machine: it listens on 127.0.0.1 only.
+// router's fallback. Any model whose id contains "bulk" reports a made-up usage
+// of FAKE_BULK_TOKENS tokens, which lets the demo use up the router's daily
+// token budget without sending a large prompt. Nothing leaves the machine: it
+// listens on 127.0.0.1 only.
 import { createServer } from "node:http";
 
 export const FAKE_MODELS = ["demo/fast-cheap", "demo/coder", "demo/writer"];
+
+// Usage reported for "bulk" models: just under the router's hard-coded daily
+// budget of 1,000,000 tokens (src/lib/limits.ts), so the next call is refused.
+export const FAKE_BULK_TOKENS = 999_000;
 
 /**
  * Starts the fake provider on 127.0.0.1 and a free port.
@@ -40,8 +47,9 @@ export async function startFakeProvider() {
         const user = [...(body.messages ?? [])].reverse().find((m) => m.role === "user");
         const prompt = String(user?.content ?? "");
         const text = `[${model}] fake answer to: ${prompt.slice(0, 60)}`;
-        const promptTokens = Math.ceil(prompt.length / 4);
-        const completionTokens = Math.ceil(text.length / 4);
+        const bulk = model.includes("bulk");
+        const promptTokens = bulk ? FAKE_BULK_TOKENS - 1000 : Math.ceil(prompt.length / 4);
+        const completionTokens = bulk ? 1000 : Math.ceil(text.length / 4);
         return send(200, {
           id: `fake-${requests.length}`,
           object: "chat.completion",

@@ -9,6 +9,7 @@ All notable changes are recorded in this file. The format follows the
 - **Breaking:** the empty-response error code is now `empty_response` instead of the Finnish `vastaus_tyhja`. It is part of the public output: the error message prefix in `route_and_complete`, the `error` field of `run_eval` cases and `error_message` in the call log start with it. Callers that match the old string must update.
 
 ### Added
+- The routing demo (`npm run example`) now also shows the daily token budget stopping a call: one call to a fake model that reports 999,000 tokens of usage, then a second call that the router refuses without calling any model. The end-to-end test checks both.
 - `run_eval` per-model summary (`perModel`) now has `passRateIncludingErrors`, `passedCount` and `expectedCount`. `passRate` keeps its meaning (failed calls left out), so a model whose other calls all time out still showed `pass 100%`, and a model whose calls all failed showed no pass rate at all. The text summary now shows both: `pass 100% of answered | pass 50% of all attempts (1/2) | errors 1/2`.
 - `route_and_complete` now passes on the provider's `finish_reason` as `finishReason`. When it is `length`, the metadata line says `truncated (max_tokens reached)`. Before, an answer cut at `maxTokens` looked like a complete answer (`usedFallback: false` with no sign of truncation).
 
