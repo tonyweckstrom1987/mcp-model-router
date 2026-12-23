@@ -22,6 +22,8 @@ export interface HttpTransportOptions {
    * jotta systemd käynnistää palvelun uudelleen.
    */
   onListenError?: (err: Error) => void;
+  /** Registry of in-flight requests. Tests pass their own to check that it ends up empty. */
+  inFlight?: InFlightRequests;
 }
 
 /**
@@ -92,12 +94,19 @@ export function startHttpTransport(createServer: () => McpServer, options: HttpT
   // Stateless mode has no sessions, so a cancellation arrives as its own POST
   // on a fresh server object. This registry lets it stop the original request
   // (see inFlight.ts for the matching rule and its limits).
-  const inFlight = new InFlightRequests();
+  const inFlight = options.inFlight ?? new InFlightRequests();
 
   app.post("/mcp", async (req, res) => {
     const address = req.socket.remoteAddress ?? "unknown";
     const { requestIds, cancelledIds } = classifyBody(req.body);
-    for (const id of cancelledIds) inFlight.cancel(address, id);
+    // The cancellation is applied before the SDK looks at this POST, so it also
+    // takes effect when the SDK then rejects the POST (for example HTTP 406).
+    for (const id of cancelledIds) {
+      if (inFlight.cancel(address, id) === "ambiguous") {
+        // No address, id or content in the log line.
+        console.error("mcp-model-router: cancellation ignored, several in-flight requests share this address and id");
+      }
+    }
     const server = createServer();
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     const unregister: Array<() => void> = [];
@@ -114,6 +123,8 @@ export function startHttpTransport(createServer: () => McpServer, options: HttpT
       void server.close().catch(() => {});
     };
     res.on("close", cleanup);
+    // One POST can carry several requests (a JSON-RPC batch). They share one
+    // transport, so cancelling one of them stops all of them.
     for (const id of requestIds) unregister.push(inFlight.add(address, id, cleanup));
     try {
       await server.connect(transport);

@@ -5,6 +5,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createServer } from "../src/server/createServer.js";
 import { startHttpTransport } from "../src/transport/http.js";
+import { InFlightRequests } from "../src/transport/inFlight.js";
 import { AppConfigSchema, type AppConfig } from "../src/config/schema.js";
 import { Db } from "../src/lib/db.js";
 import { DAILY_TOKEN_BUDGET, budgetDay } from "../src/lib/limits.js";
@@ -111,8 +112,8 @@ function config(baseUrl: string): AppConfig {
   });
 }
 
-async function startRouter(cfg: AppConfig, db: Db): Promise<{ server: Server; url: URL }> {
-  const server = startHttpTransport(() => createServer(cfg, db), { host: "127.0.0.1", port: 0, authToken: TOKEN });
+async function startRouter(cfg: AppConfig, db: Db, inFlight?: InFlightRequests): Promise<{ server: Server; url: URL }> {
+  const server = startHttpTransport(() => createServer(cfg, db), { host: "127.0.0.1", port: 0, authToken: TOKEN, inFlight });
   await new Promise<void>((resolve) => server.once("listening", resolve));
   const { port } = server.address() as AddressInfo;
   return { server, url: new URL(`http://127.0.0.1:${port}/mcp`) };
@@ -134,11 +135,12 @@ describe("official MCP client over Streamable HTTP, fake provider", () => {
   let router: { server: Server; url: URL };
   let db: Db;
   let client: Client;
+  const inFlight = new InFlightRequests();
 
   beforeAll(async () => {
     provider = await startProvider();
     db = new Db(":memory:");
-    router = await startRouter(config(provider.baseUrl), db);
+    router = await startRouter(config(provider.baseUrl), db, inFlight);
     client = await connect(router.url);
   });
 
@@ -343,6 +345,44 @@ describe("official MCP client over Streamable HTTP, fake provider", () => {
     // The original POST ends without an answer, and the fallback model is not called.
     expect(await pending).not.toContain("answer from");
     expect(provider.calls.map((c) => c.model)).toEqual(["slow"]);
+  });
+
+  it("a batch shares one transport: cancelling one request of the POST stops both", async () => {
+    const headers = {
+      authorization: `Bearer ${TOKEN}`,
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+    };
+    const call = (id: string) => ({
+      jsonrpc: "2.0",
+      id,
+      method: "tools/call",
+      params: { name: "route_and_complete", arguments: { taskType: "slow", prompt: "hi" } },
+    });
+    const pending = fetch(router.url, { method: "POST", headers, body: JSON.stringify([call("b1"), call("b2")]) })
+      .then((r) => r.text())
+      .catch(() => "");
+    const deadline = Date.now() + 5000;
+    while (provider.calls.length < 2 && Date.now() < deadline) await sleep(20);
+    expect(inFlight.size).toBe(2);
+    const cancel = await fetch(router.url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: "b1" } }),
+    });
+    expect(cancel.status).toBe(202);
+    const abortDeadline = Date.now() + 1500;
+    while (provider.aborted.length < 2 && Date.now() < abortDeadline) await sleep(20);
+    expect(provider.aborted).toEqual(["slow", "slow"]);
+    expect(await pending).not.toContain("answer from");
+  });
+
+  it("the registry of in-flight requests is empty when nothing is running", async () => {
+    const r = await client.callTool({ name: "route_and_complete", arguments: { taskType: "general", prompt: "x" } });
+    expect(r.isError).toBeFalsy();
+    const deadline = Date.now() + 2000;
+    while (inFlight.size > 0 && Date.now() < deadline) await sleep(20);
+    expect(inFlight.size).toBe(0);
   });
 
   it("the client still works after a cancelled call", async () => {
