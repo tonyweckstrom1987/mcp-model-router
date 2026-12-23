@@ -5,6 +5,15 @@ All notable changes are recorded in this file. The format follows the
 
 ## [Unreleased]
 
+### Fixed
+- A failure while correcting the daily token budget reservation after a successful call (for example `SQLITE_BUSY` or a read-only database) no longer fails the call. Previously the router treated it as a primary-model error and made an unnecessary paid call to the fallback model, discarding the answer it had already paid for. The reservation now stays in place (fail closed) and the error is written to stderr.
+- Three user-visible messages were still in Finnish in the published 0.2.0 package: the HTTP startup line (`streamable HTTP listening on http://…/mcp`) and two `list_models` warnings when the `/models` response is not JSON or has no `data` array. They are now in English like the rest of the output. Found by running the README "Quick start from npm" against the published package.
+
+### Security
+- The daily token budget no longer fails open when the provider returns incomplete usage. Before, a response with `usage: {}` or only `completion_tokens` settled the reservation to 0 or to the partial count, releasing the reserved input estimate and `max_tokens`, so repeated calls could exceed `DAILY_TOKEN_BUDGET`. Now the reservation is corrected only when `total_tokens`, or both `prompt_tokens` and `completion_tokens`, are non-negative finite numbers; otherwise it stays in place (`knownTotalTokens`, `test/usageFailClosed.test.ts`).
+- The daily token budget's input estimate counted characters / 3, so a prompt in Chinese, Japanese or emoji was underestimated 3–6× and a call could pass the pre-call budget check and overshoot the daily cap. Non-ASCII characters are now counted as their UTF-8 bytes (an upper bound for byte-level BPE tokenizers); ASCII text is estimated as before.
+- `npm run eval:anonymize` now also refuses to write a cassette that still contains a private or tailnet IPv4 address (10/8, 172.16/12, 192.168/16, 100.64/10, 127/8, 169.254/16), an `sk-` style key, or the original server address left in a response body (e.g. a LiteLLM error message). Before, only the request URL was replaced and only `ts.net`, `bearer` and `api key` were checked. The refusal names the reason but never prints the matched string. The script now exports `anonymizeCassette()` and has tests (`test/anonymizeCassette.test.ts`).
+
 ## [0.2.0] - 2026-12-05
 
 This release includes all changes made after 0.1.1, including the earlier planned 0.1.2, which was never published. It has breaking changes: see `get_usage` `raw` (Security) and `MCP_ALLOWED_HOSTS` in HTTP mode (Changed).

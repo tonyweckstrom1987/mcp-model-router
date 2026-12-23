@@ -156,6 +156,6 @@ export function startHttpTransport(createServer: () => McpServer, options: HttpT
       handler(err);
       return;
     }
-    console.error(`mcp-model-router: streamable HTTP kuuntelee osoitteessa http://${options.host}:${options.port}/mcp`);
+    console.error(`mcp-model-router: streamable HTTP listening on http://${options.host}:${options.port}/mcp`);
   });
 }

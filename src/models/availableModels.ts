@@ -76,11 +76,11 @@ export async function fetchAvailableModels(
   try {
     json = await res.json();
   } catch (err) {
-    throw new ModelsFetchError(`mallilistan vastaus ei ole JSON-muodossa (${err instanceof Error ? err.name : typeof err})`);
+    throw new ModelsFetchError(`model list response is not JSON (${err instanceof Error ? err.name : typeof err})`);
   }
   const data = (json as { data?: unknown } | null)?.data;
   if (!Array.isArray(data)) {
-    throw new ModelsFetchError("mallilistan vastauksesta puuttuu data-taulukko");
+    throw new ModelsFetchError("model list response has no data array");
   }
   const ids = [
     ...new Set(
