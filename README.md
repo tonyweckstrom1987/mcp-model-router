@@ -845,8 +845,9 @@ CONFIG_PATH=$PWD/config.example.yaml npx @tonyweckstrom/mcp-doctor --env CONFIG_
 - The daily budget is token-based and covers only calls made through this
   server; it does not know about consumption by other LiteLLM/OpenRouter
   clients (`get_usage` shows it).
-- The input token count is an estimate (character count / 3); the reservation
-  is corrected to the actual `usage` value only after the call.
+- The input token count is an estimate: ASCII characters / 3 plus one token per
+  UTF-8 byte of every other character, plus 4 per message. The reservation is
+  corrected to the actual `usage` value only after the call.
 - A failed or empty model call is not refunded when the model may have
   worked (timeout, connection lost mid-request, HTTP 408, 409 or 5xx, empty
   response): the reservation made before the call (input estimate +

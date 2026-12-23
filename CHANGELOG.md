@@ -7,6 +7,7 @@ All notable changes are recorded in this file. The format follows the
 
 ### Changed
 - **Breaking:** the empty-response error code is now `empty_response` instead of the Finnish `vastaus_tyhja`. It is part of the public output: the error message prefix in `route_and_complete`, the `error` field of `run_eval` cases and `error_message` in the call log start with it. Callers that match the old string must update.
+- README now matches what the code does: the daily token budget is counted per SQLite file and protects against mistakes, not against whoever controls `DB_PATH` (a new file starts from zero, and the default path is relative to the working directory, which an MCP client chooses in stdio mode); SQLite also stores the `token_budget` table; the server does start without `LLM_BASE_URL` (it falls back to `http://localhost:4000`); the Claude Desktop example is in English and keeps `LLM_API_KEY` out of `claude_desktop_config.json` with a wrapper script and a private environment file.
 
 ### Added
 - `run_eval` per-model summary (`perModel`) now has `passRateIncludingErrors`, `passedCount` and `expectedCount`. `passRate` keeps its meaning (failed calls left out), so a model whose other calls all time out still showed `pass 100%`, and a model whose calls all failed showed no pass rate at all. The text summary now shows both: `pass 100% of answered | pass 50% of all attempts (1/2) | errors 1/2`.
@@ -28,9 +29,6 @@ All notable changes are recorded in this file. The format follows the
 - The daily token budget no longer fails open when the provider returns incomplete usage. Before, a response with `usage: {}` or only `completion_tokens` settled the reservation to 0 or to the partial count, releasing the reserved input estimate and `max_tokens`, so repeated calls could exceed `DAILY_TOKEN_BUDGET`. Now the reservation is corrected only when `total_tokens`, or both `prompt_tokens` and `completion_tokens`, are non-negative finite numbers; otherwise it stays in place (`knownTotalTokens`, `test/usageFailClosed.test.ts`).
 - The daily token budget's input estimate counted characters / 3, so a prompt in Chinese, Japanese or emoji was underestimated 3–6× and a call could pass the pre-call budget check and overshoot the daily cap. Non-ASCII characters are now counted as their UTF-8 bytes (an upper bound for byte-level BPE tokenizers); ASCII text is estimated as before.
 - `npm run eval:anonymize` now also refuses to write a cassette that still contains a private or tailnet IPv4 address (10/8, 172.16/12, 192.168/16, 100.64/10, 127/8, 169.254/16), an `sk-` style key, or the original server address left in a response body (e.g. a LiteLLM error message). Before, only the request URL was replaced and only `ts.net`, `bearer` and `api key` were checked. The refusal names the reason but never prints the matched string. The script now exports `anonymizeCassette()` and has tests (`test/anonymizeCassette.test.ts`).
-
-### Changed
-- README now matches what the code does: the daily token budget is counted per SQLite file and protects against mistakes, not against whoever controls `DB_PATH` (a new file starts from zero, and the default path is relative to the working directory, which an MCP client chooses in stdio mode); SQLite also stores the `token_budget` table; the server does start without `LLM_BASE_URL` (it falls back to `http://localhost:4000`); the Claude Desktop example is in English and keeps `LLM_API_KEY` out of `claude_desktop_config.json` with a wrapper script and a private environment file.
 
 ## [0.2.0] - 2026-12-05
 
