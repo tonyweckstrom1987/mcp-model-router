@@ -5,7 +5,14 @@ All notable changes are recorded in this file. The format follows the
 
 ## [Unreleased]
 
+### Changed
+- **Breaking:** the empty-response error code is now `empty_response` instead of the Finnish `vastaus_tyhja`. It is part of the public output: the error message prefix in `route_and_complete`, the `error` field of `run_eval` cases and `error_message` in the call log start with it. Callers that match the old string must update.
+
+### Added
+- `route_and_complete` now passes on the provider's `finish_reason` as `finishReason`. When it is `length`, the metadata line says `truncated (max_tokens reached)`. Before, an answer cut at `maxTokens` looked like a complete answer (`usedFallback: false` with no sign of truncation).
+
 ### Fixed
+- An HTTP 200 response with an `error` body (instead of choices) is now reported as `provider_error` with the provider's message, cleaned and cut to 300 characters. Before, it was reported as an empty response, which hid the real cause. The budget reservation now stays in place even if such a body carries `usage`; before, that `usage` released most of the reservation.
 - A request the provider rejected before any model work no longer consumes the daily token budget: HTTP 400, 401, 402, 403, 404, 413, 422 and 429, and connection errors where the request never arrived (`ECONNREFUSED`, `ENOTFOUND`, `EAI_AGAIN`). Before, every failed call kept its reservation (input estimate + `max_tokens`), so a wrong API key or a stopped proxy filled the 1,000,000-token budget after about 121 `route_and_complete` calls with a fallback model, and the router refused all calls until midnight even after the provider recovered. Timeouts, other connection errors, HTTP 408, 409 and all 5xx responses still keep the reservation, because the model may already have worked.
 - A failure while correcting the daily token budget reservation after a successful call (for example `SQLITE_BUSY` or a read-only database) no longer fails the call. Previously the router treated it as a primary-model error and made an unnecessary paid call to the fallback model, discarding the answer it had already paid for. The reservation now stays in place (fail closed) and the error is written to stderr.
 - Three user-visible messages were still in Finnish in the published 0.2.0 package: the HTTP startup line (`streamable HTTP listening on http://…/mcp`) and two `list_models` warnings when the `/models` response is not JSON or has no `data` array. They are now in English like the rest of the output. Found by running the README "Quick start from npm" against the published package.

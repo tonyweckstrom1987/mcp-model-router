@@ -22,6 +22,8 @@ export interface RouteAndCompleteResult {
   text: string;
   latencyMs: number;
   usage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number };
+  /** The provider's `finish_reason`; `length` means the answer was cut at max_tokens. */
+  finishReason?: string;
   primaryError?: string;
 }
 
@@ -85,6 +87,7 @@ export async function routeAndComplete(
       text: result.text,
       latencyMs,
       usage: result.usage,
+      ...(result.finishReason !== undefined ? { finishReason: result.finishReason } : {}),
     };
   } catch (err) {
     // Kustannuskaton ylitys ei saa johtaa varamalliin: kutsua ei tehty eikä sitä saa kiertää.
@@ -146,6 +149,7 @@ export async function routeAndComplete(
     text: result.text,
     latencyMs,
     usage: result.usage,
+    ...(result.finishReason !== undefined ? { finishReason: result.finishReason } : {}),
     primaryError,
   };
 }

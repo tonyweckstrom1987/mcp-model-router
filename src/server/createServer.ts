@@ -48,6 +48,9 @@ export function createServer(config: AppConfig, db?: Db): McpServer {
           `model: ${result.modelUsed}${result.usedFallback ? " (fallback used)" : ""}`,
           `latency: ${result.latencyMs} ms`,
         ];
+        if (result.finishReason === "length") {
+          metaLines.push("truncated (max_tokens reached)");
+        }
         if (result.usage?.totalTokens !== undefined) {
           metaLines.push(`tokens: ${result.usage.totalTokens}`);
         }

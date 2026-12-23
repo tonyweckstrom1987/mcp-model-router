@@ -748,9 +748,21 @@ budget does not trigger the fallback model.
 Changing the limit requires a code change.
 
 **Empty responses.** An empty, whitespace-only or missing response is the
-error `vastaus_tyhja`, not a success. In `run_eval` it is a failed case
-(`passed: false`, `error` starts with `vastaus_tyhja`) and is counted in the
+error `empty_response`, not a success. In `run_eval` it is a failed case
+(`passed: false`, `error` starts with `empty_response`) and is counted in the
 denominator of the pass rate.
+
+**Error bodies with HTTP 200.** Some proxies answer HTTP 200 with an `error`
+field instead of choices. This is the error `provider_error` with the
+provider's message (control characters removed, whitespace collapsed, at most
+300 characters), not `empty_response`. The budget reservation stays in place,
+also when the error body carries `usage`, because it is unclear whether the
+model already worked.
+
+**Truncated answers.** The provider's `finish_reason` is passed on as
+`finishReason`. When it is `length`, the answer was cut at `max_tokens`, and
+the `route_and_complete` metadata line says `truncated (max_tokens reached)`,
+so the caller does not take half an answer as complete.
 
 ## Development
 

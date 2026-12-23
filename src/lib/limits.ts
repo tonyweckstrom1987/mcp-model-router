@@ -31,7 +31,7 @@ export class LimitExceededError extends Error {
   }
 }
 
-export const EMPTY_RESPONSE_CODE = "vastaus_tyhja";
+export const EMPTY_RESPONSE_CODE = "empty_response";
 
 /** Malli palautti tyhjän, vain välilyöntejä sisältävän tai puuttuvan vastauksen. */
 export class EmptyResponseError extends Error {
@@ -39,6 +39,36 @@ export class EmptyResponseError extends Error {
   constructor(model: string) {
     super(`${EMPTY_RESPONSE_CODE}: model '${model}' returned an empty response`);
     this.name = "EmptyResponseError";
+  }
+}
+
+export const PROVIDER_ERROR_CODE = "provider_error";
+
+/** Longest provider error message shown to the caller (characters, after cleaning). */
+export const PROVIDER_ERROR_MAX_CHARS = 300;
+
+/**
+ * Cleans an untrusted provider error message for display: control characters become spaces,
+ * whitespace is collapsed and the result is cut to PROVIDER_ERROR_MAX_CHARS.
+ */
+export function cleanProviderMessage(raw: string): string {
+  const cleaned = raw
+    .replace(/\u001b\[[0-9;]*[A-Za-z]/g, " ")
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned.length > PROVIDER_ERROR_MAX_CHARS ? `${cleaned.slice(0, PROVIDER_ERROR_MAX_CHARS)}…` : cleaned;
+}
+
+/**
+ * The provider answered HTTP 200 but the body carries an `error` object or string
+ * (LiteLLM and OpenRouter do this for some upstream failures). Not an empty answer.
+ */
+export class ProviderErrorResponseError extends Error {
+  readonly code = PROVIDER_ERROR_CODE;
+  constructor(model: string, providerMessage: string) {
+    super(`${PROVIDER_ERROR_CODE}: model '${model}' returned an error: ${cleanProviderMessage(providerMessage) || "(no message)"}`);
+    this.name = "ProviderErrorResponseError";
   }
 }
 
