@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/tonyweckstrom1987/mcp-model-router/actions/workflows/ci.yml/badge.svg)](https://github.com/tonyweckstrom1987/mcp-model-router/actions/workflows/ci.yml) ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
 
-> **Summary:** An MCP server that *complements* LiteLLM instead of replacing it. It (1) picks a model by task type from `config.yaml`, (2) reads usage and budget from LiteLLM or OpenRouter, and (3) runs the same prompt set across several models and compares cost, latency and quality. Works over stdio or streamable HTTP; SQLite stores only call logs and eval results.
+> **Summary:** An MCP server that *complements* LiteLLM instead of replacing it. It (1) picks a model by task type from `config.yaml`, (2) reads usage and budget from LiteLLM or OpenRouter, and (3) runs the same prompt set across several models and compares cost, latency and quality. Works over stdio or streamable HTTP; SQLite stores call logs, eval results and the daily token budget reservations.
 
 **Technologies:** TypeScript, Node.js 22/24, Model Context Protocol (stdio and streamable HTTP), SQLite, vitest. License: [LICENSE](./LICENSE).
 
@@ -25,8 +25,9 @@ rebuild them. It does three things:
    cheaper model can be chosen based on measured quality. Quality is judged by
    a simple contains/matches check and an optional LLM judge.
 
-SQLite is used **only** for call logs and eval results - not for usage or
-budget bookkeeping.
+SQLite stores call logs, eval results and the router's own daily token
+budget (the `token_budget` table, see [Security](#security)). Spend and credit
+shown by `get_usage` are not stored: they are read from the provider each time.
 
 ## Try it in a minute
 
@@ -198,7 +199,7 @@ Environment variables (example values, no secrets in the repository):
 | `USAGE_BASE_URL`    | Base URL of the usage API (usually the same as `LLM_BASE_URL`)  | `http://localhost:4000`   |
 | `USAGE_API_KEY`     | Key for the usage API                                          | (empty)                   |
 | `CONFIG_PATH`       | Path to the `config.yaml` file                                 | `config.yaml`              |
-| `DB_PATH`           | Path to the SQLite file                                        | `./data/mcp-model-router.sqlite` |
+| `DB_PATH`           | Path to the SQLite file (a relative path is resolved against the process working directory) | `./data/mcp-model-router.sqlite` |
 | `MCP_TRANSPORT`     | `stdio` or `http`                                              | `stdio`                    |
 | `MCP_HTTP_HOST`     | Bind address of the HTTP transport                              | `127.0.0.1`                |
 | `MCP_HTTP_PORT`     | Port of the HTTP transport (default changed to 3100 because 3000 is often taken, e.g. by Open WebUI) | `3100`                     |
@@ -578,24 +579,50 @@ exactly this.
 ## Claude Desktop / Cursor configuration
 
 `claude_desktop_config.json` (or the corresponding Cursor MCP settings file),
-with the stdio transport:
+with the stdio transport. Use absolute paths: Claude Desktop starts the server
+in a working directory you do not control, and the default `DB_PATH` is
+relative (see [Security](#security)).
 
 ```json
 {
   "mcpServers": {
     "model-router": {
-      "command": "node",
-      "args": ["/polku/mcp-model-router/dist/index.js"],
-      "env": {
-        "CONFIG_PATH": "/polku/mcp-model-router/config.yaml",
-        "LLM_BASE_URL": "http://localhost:4000",
-        "LLM_API_KEY": "sk-...",
-        "DB_PATH": "/polku/mcp-model-router/data/mcp-model-router.sqlite"
-      }
+      "command": "/path/to/mcp-model-router/run-stdio.sh"
     }
   }
 }
 ```
+
+Do not put `LLM_API_KEY` in `claude_desktop_config.json`: it is a plain-text
+file, and the Claude Desktop documentation does not describe expanding
+`${VAR}` placeholders from your shell in its `env` block. On macOS and Linux,
+keep the key in a private environment file and start the server through a small
+wrapper script:
+
+```bash
+# /path/to/mcp-model-router/router.env  (chmod 600, not in version control)
+LLM_API_KEY=...
+```
+
+```sh
+#!/bin/sh
+# /path/to/mcp-model-router/run-stdio.sh  (chmod 700)
+set -a
+. /path/to/mcp-model-router/router.env
+set +a
+export CONFIG_PATH=/path/to/mcp-model-router/config.yaml
+export DB_PATH=/path/to/mcp-model-router/data/mcp-model-router.sqlite
+export LLM_BASE_URL=http://localhost:4000
+exec node /path/to/mcp-model-router/dist/index.js
+```
+
+The key then stays out of the client configuration, and the process list shows
+only the script path. On Windows, or in a client that cannot start a script,
+the key has to go in the client's `env` block as plain text; protect that file
+accordingly. Claude Desktop stores secrets in the operating system's keychain
+only for Desktop Extensions (`.mcpb`) that declare a `sensitive` setting, and
+this project does not ship one
+([Claude Desktop local MCP servers](https://support.claude.com/en/articles/10949351-getting-started-with-local-mcp-servers-on-claude-desktop)).
 
 If the server is already running in HTTP mode (e.g. in its own LXC container),
 many MCP clients also support a direct streamable HTTP connection to
@@ -626,8 +653,9 @@ Add the server to `~/.openclaw/openclaw.json` under `mcp.servers` (stdio transpo
 ```
 
 Point `CONFIG_PATH` at your copy of `config.example.yaml`, and set `LLM_BASE_URL`
-and `LLM_API_KEY` in the environment or in `~/.openclaw/.env` (the server does not
-start if `LLM_BASE_URL` is unset). Check the connection with
+and `LLM_API_KEY` in the environment or in `~/.openclaw/.env`. If `LLM_BASE_URL`
+is unset, the server still starts and uses the default from `config.example.yaml`
+(`http://localhost:4000`); model calls then fail if nothing answers there. Check the connection with
 `openclaw mcp probe model-router`. The router's tools go through OpenClaw's normal
 tool policy; connecting the server does not bypass it. See
 [Connect MCP servers](https://docs.openclaw.ai/tools/mcp) in the OpenClaw docs.
@@ -677,8 +705,15 @@ Tailscale ACLs.
 ## Security
 
 Principle: the limits are in the code and they fail closed (in an error
-state, the action is denied). None of the limits below can be loosened with an
+state, the action is denied). The limit *values* cannot be raised with an
 environment variable, with `config.yaml` or with a tool parameter.
+
+These limits protect against mistakes and runaway agents, not against the
+person who runs the server. Whoever controls the process environment or the
+files can always get around them, for example by pointing `DB_PATH` at a new
+SQLite file (see the daily budget below), by editing the code, or by calling
+the provider directly. Use provider-side limits (LiteLLM budgets, OpenRouter
+credit limits) as the real spending ceiling.
 
 **Bearer authentication (`MCP_AUTH_TOKEN`).** In HTTP mode `/mcp` (POST, GET,
 DELETE) requires the header `Authorization: Bearer <token>`.
@@ -746,6 +781,14 @@ that was refused or whose host name did not resolve. Timeouts, other
 connection errors, HTTP 408, 409 and 5xx keep the reservation. Exceeding the
 budget does not trigger the fallback model.
 Changing the limit requires a code change.
+
+The daily budget is counted **per SQLite file**. Two processes with the same
+`DB_PATH` share one budget; a process with a different `DB_PATH` (or a deleted
+file) starts again from zero. The default `DB_PATH`,
+`./data/mcp-model-router.sqlite`, is relative to the working directory of the
+process. In stdio mode the MCP client chooses that directory, so one client can
+end up with a different database, and a separate budget, from another one, or
+from the same client started elsewhere. Set `DB_PATH` to an absolute path.
 
 **Empty responses.** An empty, whitespace-only or missing response is the
 error `empty_response`, not a success. In `run_eval` it is a failed case
