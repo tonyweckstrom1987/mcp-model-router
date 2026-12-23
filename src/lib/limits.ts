@@ -72,6 +72,17 @@ export class ProviderErrorResponseError extends Error {
   }
 }
 
+/**
+ * The MCP client cancelled the request. Must not start the fallback model or any retry.
+ * If the call was already sent, the budget reservation stays: the model may have worked.
+ */
+export class CancelledError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CancelledError";
+  }
+}
+
 /** Päivä (YYYY-MM-DD) budjetin kirjanpitoa varten, Europe/Helsinki-ajassa. */
 export function budgetDay(now: Date): string {
   return new Intl.DateTimeFormat("en-CA", {

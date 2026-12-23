@@ -6,6 +6,7 @@
 
 import { estimateInputTokens, type TokenBudget } from "./budget.js";
 import {
+  CancelledError,
   EmptyResponseError,
   LimitExceededError,
   MAX_TIMEOUT_MS,
@@ -43,6 +44,8 @@ export interface CallChatCompletionOptions {
   maxTokens?: number;
   /** Pakollinen: jokainen kutsu varaa budjetista ennen lähettämistä. */
   budget: TokenBudget;
+  /** Abort signal of the MCP request (the SDK's extra.signal). Cancelling it aborts the HTTP call. */
+  signal?: AbortSignal;
 }
 
 export function joinUrl(baseUrl: string, path: string): string {
@@ -124,6 +127,11 @@ export async function callChatCompletion(opts: CallChatCompletionOptions): Promi
     throw new Error(`timeoutMs must be an integer between 1 and ${MAX_TIMEOUT_MS}; no call made`);
   }
 
+  // Already cancelled: no call and no reservation.
+  if (opts.signal?.aborted) {
+    throw new CancelledError(`Request to model '${opts.model}' was cancelled by the client before it was sent; no call made`);
+  }
+
   // 2) Varaus ENNEN kutsua: syötteen arvio + max_tokens. Epäonnistunut kutsu ei vapauta varausta,
   // paitsi kun on varmaa, ettei pyyntöä käsitelty (ks. NOT_PROCESSED_STATUSES ja wasNotSent).
   const reservation = opts.budget.reserve(estimateInputTokens(opts.messages) + maxTokens);
@@ -145,7 +153,8 @@ export async function callChatCompletion(opts: CallChatCompletionOptions): Promi
         ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
         max_tokens: maxTokens,
       }),
-      signal: controller.signal,
+      // Both the timeout and client cancellation abort the same call (AbortSignal.any: Node 20.3+).
+      signal: opts.signal ? AbortSignal.any([controller.signal, opts.signal]) : controller.signal,
     });
 
     if (!res.ok) {
@@ -196,6 +205,10 @@ export async function callChatCompletion(opts: CallChatCompletionOptions): Promi
       raw: json,
     };
   } catch (err) {
+    if (opts.signal?.aborted && !(err instanceof EmptyResponseError)) {
+      // The reservation stays: the request was already sent, so the model may have worked.
+      throw new CancelledError(`Request to model '${opts.model}' was cancelled by the client`);
+    }
     if (err instanceof Error && err.name === "AbortError") {
       throw new Error(`Request to model '${opts.model}' timed out (${timeoutMs} ms)`);
     }

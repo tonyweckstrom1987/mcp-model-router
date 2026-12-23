@@ -7,6 +7,7 @@ import { fetchUsage } from "../usage/usageProviders.js";
 import { fetchAvailableModels } from "../models/availableModels.js";
 import { resolveModelId } from "../lib/modelId.js";
 import { runEval } from "../eval/runEval.js";
+import { getEvalDirFromEnv } from "../lib/evalPath.js";
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -41,9 +42,10 @@ export function createServer(config: AppConfig, db?: Db): McpServer {
         maxTokens: z.number().int().positive().optional().describe("Optional max_tokens limit for the answer"),
       },
     },
-    async (input) => {
+    async (input, extra) => {
       try {
-        const result = await routeAndComplete(config, input, db);
+        // extra.signal is aborted when the client cancels the request (notifications/cancelled).
+        const result = await routeAndComplete(config, input, db, { signal: extra.signal });
         const metaLines = [
           `model: ${result.modelUsed}${result.usedFallback ? " (fallback used)" : ""}`,
           `latency: ${result.latencyMs} ms`,
@@ -180,9 +182,9 @@ export function createServer(config: AppConfig, db?: Db): McpServer {
         judge: z.boolean().optional().describe("Override config.yaml eval.judge.enabled for this run"),
       },
     },
-    async (input) => {
+    async (input, extra) => {
       try {
-        const report = await runEval(config, input, db);
+        const report = await runEval(config, input, db, { evalDir: getEvalDirFromEnv(), signal: extra.signal });
         const summaryLines = report.perModel.map((m) => {
           const parts = [
             `${m.model}:`,

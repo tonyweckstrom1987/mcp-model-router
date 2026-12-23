@@ -3,7 +3,7 @@ import { callChatCompletion, type ChatMessage } from "../lib/openaiClient.js";
 import { resolveModelId } from "../lib/modelId.js";
 import type { Db } from "../lib/db.js";
 import { budgetFor } from "../lib/budget.js";
-import { LimitExceededError } from "../lib/limits.js";
+import { CancelledError, LimitExceededError } from "../lib/limits.js";
 import { logCallSafely } from "../lib/safeLog.js";
 
 export interface RouteAndCompleteInput {
@@ -36,6 +36,7 @@ export async function routeAndComplete(
   config: AppConfig,
   input: RouteAndCompleteInput,
   db?: Db,
+  options: { signal?: AbortSignal } = {},
 ): Promise<RouteAndCompleteResult> {
   // Vain config.yaml:n omat avaimet kelpaavat (ei periytyviä: constructor, toString, __proto__).
   const route = Object.hasOwn(config.tasks, input.taskType) ? config.tasks[input.taskType] : undefined;
@@ -64,6 +65,7 @@ export async function routeAndComplete(
     temperature: input.temperature,
     maxTokens: input.maxTokens,
     budget: budgetFor(db),
+    signal: options.signal,
   };
 
   try {
@@ -93,7 +95,9 @@ export async function routeAndComplete(
     // Kustannuskaton ylitys ei saa johtaa varamalliin: kutsua ei tehty eikä sitä saa kiertää.
     if (err instanceof LimitExceededError) throw err;
     primaryError = err instanceof Error ? err.message : String(err);
-    if (!route.fallbackModel) {
+    // Client cancellation is not a model failure: no fallback, because nobody is waiting for the answer.
+    const cancelled = err instanceof CancelledError || options.signal?.aborted === true;
+    if (!route.fallbackModel || cancelled) {
       const latencyMs = Date.now() - start;
       logCallSafely(db, {
         taskType: input.taskType,
@@ -104,6 +108,9 @@ export async function routeAndComplete(
         status: "error",
         errorMessage: primaryError,
       });
+      if (cancelled && !(err instanceof CancelledError)) {
+        throw new CancelledError(`Request to model '${route.model}' was cancelled by the client`);
+      }
       throw err;
     }
     usedFallback = true;
@@ -115,6 +122,7 @@ export async function routeAndComplete(
   } catch (err) {
     // Budjettiraja ei ole mallivirhe: sitä ei kirjata error-riviksi eikä sen viestiä sotketa.
     if (err instanceof LimitExceededError) throw err;
+    const cancelled = err instanceof CancelledError;
     const fallbackError = err instanceof Error ? err.message : String(err);
     const combined = `Primary model '${route.model}' failed: ${primaryError}. Fallback model '${route.fallbackModel}' failed: ${fallbackError}`;
     logCallSafely(db, {
@@ -126,7 +134,7 @@ export async function routeAndComplete(
       status: "error",
       errorMessage: combined,
     });
-    throw new Error(combined);
+    throw cancelled ? new CancelledError(combined) : new Error(combined);
   }
   const latencyMs = Date.now() - start;
   logCallSafely(db, {

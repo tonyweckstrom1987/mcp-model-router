@@ -7,7 +7,7 @@ import { callChatCompletion, type ChatMessage } from "../lib/openaiClient.js";
 import { resolveModelId } from "../lib/modelId.js";
 import type { Db } from "../lib/db.js";
 import { budgetFor, type TokenBudget } from "../lib/budget.js";
-import { EmptyResponseError, LimitExceededError, MAX_CALLS_PER_EVAL_RUN } from "../lib/limits.js";
+import { CancelledError, EmptyResponseError, LimitExceededError, MAX_CALLS_PER_EVAL_RUN } from "../lib/limits.js";
 import { getEvalDirFromEnv, resolveEvalPromptPath } from "../lib/evalPath.js";
 import { logEvalResultSafely } from "../lib/safeLog.js";
 
@@ -151,13 +151,23 @@ export interface RunEvalInput {
  * Yhden kutsun virhe (esim. aikakatkaisu) ei saa katkaista muita - se on
  * `worker`-funktion vastuulla (ks. runEval: try/catch jokaisen kutsun
  * ympärillä).
+ *
+ * Once `signal` is aborted, no new items are started. Calls already running
+ * are aborted by their own signal; slots never started stay empty, so the
+ * caller must check the signal before using the results.
  */
-async function mapWithConcurrency<T, R>(items: T[], concurrency: number, worker: (item: T, index: number) => Promise<R>): Promise<R[]> {
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>,
+  signal?: AbortSignal,
+): Promise<R[]> {
   const results: R[] = new Array(items.length);
   let nextIndex = 0;
 
   async function runWorker(): Promise<void> {
     while (true) {
+      if (signal?.aborted) return;
       const index = nextIndex++;
       if (index >= items.length) return;
       results[index] = await worker(items[index], index);
@@ -198,7 +208,13 @@ export interface JudgeOutcome {
   error: string | null;
 }
 
-async function judgeResponse(config: AppConfig, testCase: EvalPromptCase, responseText: string, budget: TokenBudget): Promise<JudgeOutcome> {
+async function judgeResponse(
+  config: AppConfig,
+  testCase: EvalPromptCase,
+  responseText: string,
+  budget: TokenBudget,
+  signal?: AbortSignal,
+): Promise<JudgeOutcome> {
   const judgeModel = config.eval.judge.model;
   if (!judgeModel) return { score: null, error: "eval.judge.model is missing from the configuration" };
   const system =
@@ -220,6 +236,7 @@ async function judgeResponse(config: AppConfig, testCase: EvalPromptCase, respon
       model: resolveModelId(config.provider, judgeModel),
       timeoutMs: config.provider.timeoutMs,
       budget,
+      signal,
       maxTokens: config.eval.judge.maxTokens ?? DEFAULT_JUDGE_MAX_TOKENS,
       messages: [
         { role: "system", content: system },
@@ -339,8 +356,9 @@ export async function runEval(
   config: AppConfig,
   input: RunEvalInput,
   db?: Db,
-  options: { evalDir?: string } = { evalDir: getEvalDirFromEnv() },
+  options: { evalDir?: string; signal?: AbortSignal } = { evalDir: getEvalDirFromEnv() },
 ): Promise<EvalReport> {
+  const signal = options.signal;
   // Mallit tarkistetaan ensimmäisenä: ei tiedostojen lukua, ei kirjauksia, ei kutsuja.
   // Sama malli kahdesti tuplaisi kutsut (ja kulut) sekä yhteenvetorivit.
   const toistuvat = input.models.filter((m, i) => input.models.indexOf(m) !== i);
@@ -369,6 +387,7 @@ export async function runEval(
     );
   }
   const budget = budgetFor(db);
+  if (signal?.aborted) throw new CancelledError("run_eval was cancelled by the client. Run not started");
 
   // eval_run täytyy olla tallessa ennen eval_result-rivejä, koska
   // jälkimmäisillä on FOREIGN KEY -viittaus run_id:hin.
@@ -395,12 +414,13 @@ export async function runEval(
         messages,
         timeoutMs: config.provider.timeoutMs,
         budget,
+        signal,
       });
       const latencyMs = Date.now() - start;
       const passed = testCase.expectedContains
         ? result.text.toLowerCase().includes(testCase.expectedContains.toLowerCase())
         : null;
-      const judge = judgeUsed ? await judgeResponse(config, testCase, result.text, budget) : { score: null, error: null };
+      const judge = judgeUsed ? await judgeResponse(config, testCase, result.text, budget, signal) : { score: null, error: null };
       const judgeScore = judge.score;
       const priceUsd = estimatePriceUsd(config, model, result.usage);
 
@@ -436,7 +456,14 @@ export async function runEval(
       logEvalResultSafely(db, { runId, promptId: row.promptId, model, latencyMs, response: "", passed, judgeScore: null, priceUsd: null, errorMessage: message });
       return row;
     }
-  });
+  }, signal);
+
+  // Cancelled run: no new calls were started and rows already logged stay in the database.
+  // No report is returned: it would be incomplete and nobody is waiting for it.
+  if (signal?.aborted) {
+    const done = results.filter((r) => r !== undefined).length;
+    throw new CancelledError(`run_eval was cancelled by the client after ${done}/${jobs.length} calls; no new calls were started`);
+  }
 
   return {
     runId,
