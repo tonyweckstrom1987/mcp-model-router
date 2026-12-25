@@ -7,6 +7,7 @@
 import { estimateInputTokens, type TokenBudget } from "./budget.js";
 import {
   CancelledError,
+  cleanProviderMessage,
   EmptyResponseError,
   LimitExceededError,
   MAX_TIMEOUT_MS,
@@ -160,7 +161,9 @@ export async function callChatCompletion(opts: CallChatCompletionOptions): Promi
     if (!res.ok) {
       const body = await res.text().catch(() => "");
       if (NOT_PROCESSED_STATUSES.has(res.status)) reservation.settle(0);
-      throw new Error(`Request to model '${opts.model}' failed (${res.status} ${res.statusText}): ${body.slice(0, 500)}`);
+      throw new Error(
+        `Request to model '${opts.model}' failed (${res.status} ${cleanProviderMessage(res.statusText)}): ${cleanProviderMessage(body)}`,
+      );
     }
 
     const json = (await res.json()) as {

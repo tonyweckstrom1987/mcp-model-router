@@ -1,5 +1,6 @@
 import type { UsageConfig } from "../config/schema.js";
 import { authHeaders, joinUrl } from "../lib/openaiClient.js";
+import { cleanProviderMessage } from "../lib/limits.js";
 
 /**
  * Lukee kulutuksen ja budjetin tilan LiteLLM:n tai OpenRouterin omista
@@ -43,7 +44,9 @@ async function getJson(url: string, config: UsageConfig, nimi: string): Promise<
     const res = await fetch(url, { headers: authHeaders(config.apiKey), signal: AbortSignal.timeout(ms) });
     if (!res.ok) {
       const body = await res.text().catch(() => "");
-      throw new Error(`fetching ${nimi} usage data failed (${res.status} ${res.statusText}): ${body.slice(0, 300)}`);
+      throw new Error(
+        `fetching ${nimi} usage data failed (${res.status} ${cleanProviderMessage(res.statusText)}): ${cleanProviderMessage(body)}`,
+      );
     }
     return await res.json();
   } catch (err) {
