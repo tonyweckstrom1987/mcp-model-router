@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
+import { readFileSync } from "node:fs";
 import { createServer as createHttpServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -17,6 +18,7 @@ import { DAILY_TOKEN_BUDGET, budgetDay } from "../src/lib/limits.js";
  */
 const TOKEN = "e".repeat(32) + "-official-client-e2e";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const PACKAGE_VERSION = (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version;
 
 interface ProviderCall {
   model: string;
@@ -151,7 +153,8 @@ describe("official MCP client over Streamable HTTP, fake provider", () => {
   beforeEach(() => provider.reset());
 
   it("connects with the bearer token and reports the server name and version", () => {
-    expect(client.getServerVersion()).toMatchObject({ name: "mcp-model-router", version: "0.2.0" });
+    // The version comes from package.json, so the test does not break at the next version bump.
+    expect(client.getServerVersion()).toMatchObject({ name: "mcp-model-router", version: PACKAGE_VERSION });
   });
 
   it("refuses a client with a wrong token before any MCP message is handled", async () => {
@@ -267,7 +270,11 @@ describe("official MCP client over Streamable HTTP, daily token budget", () => {
     const provider = await startProvider();
     const db = new Db(":memory:");
     // Leave less room than one call reserves (input estimate + max_tokens).
-    db.reserveTokens(budgetDay(new Date()), DAILY_TOKEN_BUDGET - 100, DAILY_TOKEN_BUDGET);
+    // The router reads the real clock. If the run crosses midnight, its budget day differs from the one
+    // computed here, so the next day is reserved as well when it is less than two minutes away.
+    for (const day of new Set([budgetDay(new Date()), budgetDay(new Date(Date.now() + 120_000))])) {
+      db.reserveTokens(day, DAILY_TOKEN_BUDGET - 100, DAILY_TOKEN_BUDGET);
+    }
     const router = await startRouter(config(provider.baseUrl), db);
     const client = await connect(router.url);
     try {
