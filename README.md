@@ -59,10 +59,18 @@ Routing (rules from examples/routing-demo/demo-config.yaml):
   orchestration  demo/planner-unavailable -> demo/fast-cheap  (primary failed, fallback used)
                  [demo/fast-cheap] fake answer to: Split 'ship v1.0' into three steps.
 
+Daily token budget (hard cap 1,000,000 tokens, src/lib/limits.ts):
+
+  call 1  demo/bulk-summariser
+          [demo/bulk-summariser] fake answer to: Summarise this very large log file.
+
+  call 2  no model called
+          REFUSED: route_and_complete failed: Daily token budget would be exceeded; no call made
+
 All answers came from a local fake provider: no API key, no cost.
 ```
 
-The routing rules are in [`examples/routing-demo/demo-config.yaml`](./examples/routing-demo/demo-config.yaml): each task type names a model and an optional fallback. The fake provider ([`fake-provider.mjs`](./examples/routing-demo/fake-provider.mjs)) answers HTTP 503 for the `orchestration` primary model, so the last line shows the fallback taking over. Edit the config and run `npm run example` again to see the routing change. `npm test` runs the same demo as an end-to-end test (`test/example.e2e.test.ts`), so CI catches it if the example breaks.
+The routing rules are in [`examples/routing-demo/demo-config.yaml`](./examples/routing-demo/demo-config.yaml): each task type names a model and an optional fallback. The fake provider ([`fake-provider.mjs`](./examples/routing-demo/fake-provider.mjs)) answers HTTP 503 for the `orchestration` primary model, so the `orchestration` line shows the fallback taking over. For the `bulk` task type the fake provider reports a usage of 999,000 tokens, which takes the day's total almost to the hard-coded daily budget of 1,000,000 tokens: the next call is refused before any model is called, including the fallback. Edit the config and run `npm run example` again to see the routing change. `npm test` runs the same demo as an end-to-end test (`test/example.e2e.test.ts`), so CI catches it if the example breaks.
 
 ## Quick start from npm
 
