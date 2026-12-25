@@ -350,6 +350,45 @@ describe("official MCP client over Streamable HTTP, fake provider", () => {
     expect(provider.calls.map((c) => c.model)).toEqual(["slow"]);
   });
 
+  it("a cancellation with a wrong token is refused and stops nothing", async () => {
+    // Bearer auth runs before the cancellation is looked at (reviewer finding on #114).
+    const headers = (token: string) => ({
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+    });
+    const hangUp = new AbortController();
+    const pending = fetch(router.url, {
+      method: "POST",
+      headers: headers(TOKEN),
+      signal: hangUp.signal,
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: "auth-1",
+        method: "tools/call",
+        params: { name: "route_and_complete", arguments: { taskType: "slow", prompt: "hi" } },
+      }),
+    }).catch(() => undefined);
+    const deadline = Date.now() + 5000;
+    while (provider.calls.length < 1 && Date.now() < deadline) await sleep(20);
+    expect(provider.calls.map((c) => c.model)).toEqual(["slow"]);
+    const cancelBody = JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: "auth-1" } });
+    for (const init of [{ headers: headers("w".repeat(40)) }, { headers: { "content-type": "application/json" } }]) {
+      const refused = await fetch(router.url, { method: "POST", body: cancelBody, ...init });
+      expect(refused.status).toBe(401);
+    }
+    await sleep(400);
+    expect(provider.aborted).toEqual([]);
+    // The same cancellation with the right token does stop the call, so the test would notice a registry that never matches.
+    const accepted = await fetch(router.url, { method: "POST", headers: headers(TOKEN), body: cancelBody });
+    expect(accepted.status).toBe(202);
+    const abortDeadline = Date.now() + 1500;
+    while (provider.aborted.length < 1 && Date.now() < abortDeadline) await sleep(20);
+    expect(provider.aborted).toEqual(["slow"]);
+    hangUp.abort();
+    await pending;
+  });
+
   it("a batch shares one transport: cancelling one request of the POST stops both", async () => {
     const headers = {
       authorization: `Bearer ${TOKEN}`,
