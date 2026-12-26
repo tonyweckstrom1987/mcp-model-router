@@ -7,6 +7,7 @@ import {
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { assertValidAuthToken, bearerAuth } from "./auth.js";
+import { InFlightRequests, classifyBody } from "./inFlight.js";
 
 export interface HttpTransportOptions {
   host: string;
@@ -21,6 +22,8 @@ export interface HttpTransportOptions {
    * jotta systemd käynnistää palvelun uudelleen.
    */
   onListenError?: (err: Error) => void;
+  /** Registry of in-flight requests. Tests pass their own to check that it ends up empty. */
+  inFlight?: InFlightRequests;
 }
 
 /**
@@ -88,19 +91,41 @@ export function startHttpTransport(createServer: () => McpServer, options: HttpT
     res.status(200).json({ status: "ok" });
   });
 
+  // Stateless mode has no sessions, so a cancellation arrives as its own POST
+  // on a fresh server object. This registry lets it stop the original request
+  // (see inFlight.ts for the matching rule and its limits).
+  const inFlight = options.inFlight ?? new InFlightRequests();
+
   app.post("/mcp", async (req, res) => {
+    const address = req.socket.remoteAddress ?? "unknown";
+    const { requestIds, cancelledIds } = classifyBody(req.body);
+    // The cancellation is applied before the SDK looks at this POST, so it also
+    // takes effect when the SDK then rejects the POST (for example HTTP 406).
+    for (const id of cancelledIds) {
+      if (inFlight.cancel(address, id) === "ambiguous") {
+        // No address, id or content in the log line.
+        console.error("mcp-model-router: cancellation ignored, several in-flight requests share this address and id");
+      }
+    }
     const server = createServer();
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    const unregister: Array<() => void> = [];
     // Siivous rekisteröidään ennen connectia, jotta se laukeaa myös, jos
     // yhteys sulkeutuu kesken käsittelyn tai käsittely heittää (löydös 8).
     let closed = false;
     const cleanup = () => {
       if (closed) return;
       closed = true;
+      for (const remove of unregister) remove();
+      // Closing the transport makes the SDK abort the request handlers, and
+      // the handlers pass that signal on to the provider call.
       void transport.close().catch(() => {});
       void server.close().catch(() => {});
     };
     res.on("close", cleanup);
+    // One POST can carry several requests (a JSON-RPC batch). They share one
+    // transport, so cancelling one of them stops all of them.
+    for (const id of requestIds) unregister.push(inFlight.add(address, id, cleanup));
     try {
       await server.connect(transport);
       await transport.handleRequest(req, res, req.body);

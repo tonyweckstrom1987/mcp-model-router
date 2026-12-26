@@ -166,7 +166,9 @@ Available models (litellm /models, 3):
   streamable HTTP (so that other containers can reach the server over the
   Tailscale network). HTTP mode is stateless (`sessionIdGenerator: undefined`):
   every request gets its own transport instance, so several agents can call the
-  server at the same time. `/mcp` requires a Bearer token (`MCP_AUTH_TOKEN`),
+  server at the same time. The only state kept between requests is the list of
+  running requests that makes cancellation work (see
+  [Known limitations](#known-limitations)). `/mcp` requires a Bearer token (`MCP_AUTH_TOKEN`),
   and network-level restriction (Tailscale ACLs) comes on top of that - see
   [Security](#security).
 - **Configuration**: `config.yaml` (with environment variable references, no
@@ -842,6 +844,21 @@ CONFIG_PATH=$PWD/config.example.yaml npx @tonyweckstrom/mcp-doctor --env CONFIG_
   per-agent credentials, no token rotation at run time), and the server does
   not encrypt traffic itself (HTTP does not encrypt the token), so traffic may
   travel only through `127.0.0.1` or Tailscale.
+- HTTP mode has no sessions, so a cancellation (or a client-side timeout) is
+  matched to the running call by client address and JSON-RPC request id. It
+  stops the model call only when exactly one running request from that address
+  has that id. Clients count ids from zero, so two clients on the same host, or
+  behind one reverse proxy, often use the same id at the same time; then
+  nothing is cancelled and the model calls run to the end (and are billed). In
+  a rare race a late cancellation from one such client can stop another
+  client's call with the same id; that client then gets no answer and sees its
+  own timeout. Give each client its own address (for example one Tailscale
+  node per agent) if this matters. Two more details: the client must use the
+  same address family (IPv4 or IPv6) for the call and its cancellation, and if
+  one POST carries several requests (a JSON-RPC batch), cancelling one of them
+  stops all of them. When a cancellation is ignored because several requests
+  match, the server writes one line to stderr (`cancellation ignored`). stdio
+  mode has none of these limits.
 - The daily budget is token-based and covers only calls made through this
   server; it does not know about consumption by other LiteLLM/OpenRouter
   clients (`get_usage` shows it).
