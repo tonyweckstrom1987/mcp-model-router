@@ -48,16 +48,32 @@ export const PROVIDER_ERROR_CODE = "provider_error";
 export const PROVIDER_ERROR_MAX_CHARS = 300;
 
 /**
+ * Invisible formatting characters: bidirectional overrides and isolates (which can make
+ * text display in a different order than it is stored), zero-width characters and the BOM.
+ */
+const INVISIBLE_FORMAT_CHARS = /[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
+
+/** A UTF-16 surrogate code unit with no partner (cannot be encoded as valid UTF-8). */
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+
+/**
  * Cleans an untrusted provider error message for display: control characters become spaces,
- * whitespace is collapsed and the result is cut to PROVIDER_ERROR_MAX_CHARS.
+ * invisible formatting characters are removed, whitespace is collapsed and the result is cut
+ * to PROVIDER_ERROR_MAX_CHARS without splitting a surrogate pair.
  */
 export function cleanProviderMessage(raw: string): string {
   const cleaned = raw
     .replace(/\u001b\[[0-9;]*[A-Za-z]/g, " ")
     .replace(/[\u0000-\u001f\u007f-\u009f]/g, " ")
+    .replace(INVISIBLE_FORMAT_CHARS, "")
+    .replace(LONE_SURROGATE, "\ufffd")
     .replace(/\s+/g, " ")
     .trim();
-  return cleaned.length > PROVIDER_ERROR_MAX_CHARS ? `${cleaned.slice(0, PROVIDER_ERROR_MAX_CHARS)}…` : cleaned;
+  if (cleaned.length <= PROVIDER_ERROR_MAX_CHARS) return cleaned;
+  let cut = PROVIDER_ERROR_MAX_CHARS;
+  const last = cleaned.charCodeAt(cut - 1);
+  if (last >= 0xd800 && last <= 0xdbff) cut -= 1;
+  return `${cleaned.slice(0, cut)}…`;
 }
 
 /**
