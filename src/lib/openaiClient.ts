@@ -166,7 +166,22 @@ export async function callChatCompletion(opts: CallChatCompletionOptions): Promi
       );
     }
 
-    const json = (await res.json()) as {
+    // A body that is not JSON: the SyntaxError message would quote the start of the untrusted
+    // body raw (control and bidi characters included), so only a fixed message is passed on.
+    // The reservation stays: the request was processed and the model may have worked.
+    let parsed: unknown;
+    try {
+      parsed = await res.json();
+    } catch (err) {
+      if (err instanceof SyntaxError) {
+        throw new Error(`Request to model '${opts.model}' returned HTTP 200 but the response is not JSON`);
+      }
+      throw err;
+    }
+    if (parsed === null || typeof parsed !== "object") {
+      throw new Error(`Request to model '${opts.model}' returned HTTP 200 but the response is not a JSON object`);
+    }
+    const json = parsed as {
       model?: string;
       choices?: Array<{ message?: { content?: string }; finish_reason?: unknown }>;
       usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
@@ -176,7 +191,7 @@ export async function callChatCompletion(opts: CallChatCompletionOptions): Promi
     // HTTP 200 with an error body: report the provider's message, not "empty response".
     // The reservation stays (no settle): it is unclear whether the model already worked,
     // and usage in an error body is not trusted.
-    if (json !== null && typeof json === "object" && json.error !== undefined && json.error !== null) {
+    if (json.error !== undefined && json.error !== null) {
       throw new ProviderErrorResponseError(opts.model, providerErrorText(json.error));
     }
 

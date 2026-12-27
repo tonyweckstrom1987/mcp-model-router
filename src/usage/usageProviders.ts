@@ -48,7 +48,13 @@ async function getJson(url: string, config: UsageConfig, nimi: string): Promise<
         `fetching ${nimi} usage data failed (${res.status} ${cleanProviderMessage(res.statusText)}): ${cleanProviderMessage(body)}`,
       );
     }
-    return await res.json();
+    try {
+      return await res.json();
+    } catch (err) {
+      // The SyntaxError message would quote the start of the untrusted body raw.
+      if (err instanceof SyntaxError) throw new Error(`${nimi} usage response is not JSON`);
+      throw err;
+    }
   } catch (err) {
     if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) {
       throw new Error(`${nimi}-kulutustietojen haku aikakatkaistiin (${ms} ms)`);
