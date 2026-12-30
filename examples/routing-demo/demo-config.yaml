@@ -26,6 +26,13 @@ tasks:
     # "unavailable", so this task type shows the fallback model taking over.
     model: demo/planner-unavailable
     fallbackModel: demo/fast-cheap
+  bulk:
+    # The fake provider reports a usage of 999,000 tokens for every model
+    # whose id contains "bulk". One call uses up almost the whole daily token
+    # budget (1,000,000 tokens, hard-coded in src/lib/limits.ts), so the demo
+    # can show the router refusing the next call before it reaches a model.
+    model: demo/bulk-summariser
+    fallbackModel: demo/fast-cheap
 
 usage:
   provider: litellm

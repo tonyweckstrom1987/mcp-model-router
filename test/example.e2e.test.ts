@@ -52,10 +52,33 @@ describe("examples/routing-demo (e2e over MCP stdio)", () => {
     expect(byTask.code.answer).toBe("[demo/coder] fake answer to: Write a function that reverses a string.");
   }, 30_000);
 
+  it("stops at the daily token budget without calling any model", async () => {
+    const { runDemo, budgetStopShown } = await import("../examples/routing-demo/run.mjs");
+    const { budget } = await runDemo({ fromSource });
+
+    expect(budget).toHaveLength(2);
+    // Call 1 is answered; the fake provider reports 999,000 tokens of usage for it.
+    expect(budget[0]).toMatchObject({ isError: false, modelsTried: ["demo/bulk-summariser"] });
+    // Call 2 is refused before the primary model, and the fallback is not tried either.
+    expect(budget[1]).toMatchObject({ isError: true, modelsTried: [] });
+    expect(budget[1].answer).toContain("Daily token budget would be exceeded; no call made");
+    expect(budgetStopShown(budget)).toBe(true);
+  }, 30_000);
+
+  it("budgetStopShown is false when the second call went through", async () => {
+    const { budgetStopShown } = await import("../examples/routing-demo/run.mjs");
+    const answered = { taskType: "bulk", isError: false, modelsTried: ["demo/bulk-summariser"], answer: "x" };
+    expect(budgetStopShown([answered, answered])).toBe(false);
+    expect(budgetStopShown([answered, { ...answered, isError: true }])).toBe(false);
+    expect(budgetStopShown([answered])).toBe(false);
+  });
+
   it("prints a readable report and exits 0 when run as a script", async () => {
     const args = ["examples/routing-demo/run.mjs", ...(fromSource ? ["--from-source"] : [])];
     const { stdout } = await promisify(execFile)(process.execPath, args, { timeout: 30_000 });
     expect(stdout).toContain("orchestration  demo/planner-unavailable -> demo/fast-cheap  (primary failed, fallback used)");
+    expect(stdout).toContain("call 2  no model called");
+    expect(stdout).toContain("REFUSED: route_and_complete failed: Daily token budget would be exceeded; no call made");
     expect(stdout).toContain("no API key, no cost");
   }, 30_000);
 });
