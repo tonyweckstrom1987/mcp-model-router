@@ -117,7 +117,10 @@ export const AppConfigSchema = z.object({
     }),
   usage: UsageConfigSchema,
   eval: EvalConfigSchema.prefault({ judge: { enabled: false }, pricing: {} }),
-  limits: CostLimitsConfigSchema.optional(),
+  // An empty `limits:` header (YAML null, e.g. the example block uncommented
+  // without its children) sets nothing, so it means the same as no block. An
+  // empty value under it is still an error: see costLimit.
+  limits: z.preprocess((raw) => (raw === null ? undefined : raw), CostLimitsConfigSchema.optional()),
   database: DatabaseConfigSchema.default({ path: "./data/mcp-model-router.sqlite" }),
 });
 export type AppConfig = z.infer<typeof AppConfigSchema>;

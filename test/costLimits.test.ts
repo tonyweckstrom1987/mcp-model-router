@@ -95,6 +95,17 @@ describe("reading the limits", () => {
     });
   });
 
+  it("an empty limits header sets nothing, but an empty value under it is an error", () => {
+    expect(load("limits:\n").limits).toEqual(COST_LIMIT_CEILINGS);
+    expect(load("limits:\n#   maxTokensPerCall: 4096\n").limits).toEqual(COST_LIMIT_CEILINGS);
+    expect(load("limits:\n", { ROUTER_DAILY_TOKEN_BUDGET: "10" }).limits?.dailyTokenBudget).toBe(10);
+    for (const name of COST_LIMIT_NAMES) {
+      expect(() => load(`limits:\n  ${name}:\n`), name).toThrow(`limits.${name}: must be a positive integer`);
+    }
+    expect(() => load("limits: []\n")).toThrow(StartupConfigError);
+    expect(() => load("limits: 0\n")).toThrow(StartupConfigError);
+  });
+
   it("(d) an unknown key under limits is rejected", () => {
     expect(() => load("limits:\n  dailyTokenBuget: 10\n")).toThrow(/dailyTokenBuget/);
   });
