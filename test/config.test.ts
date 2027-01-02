@@ -193,4 +193,63 @@ usage:
     const config = loadConfig({ configPath: path, env: { LLM_BASE_URL: "http://litellm.local:4000" } });
     expect(config.provider.baseUrl).toBe("http://litellm.local:4000");
   });
+
+  describe("empty optional headers (YAML null) mean the same as a missing section", () => {
+    const base = `
+provider:
+  baseUrl: http://localhost:4000
+tasks:
+  general:
+    model: some-model
+usage:
+  baseUrl: http://localhost:4000
+`;
+    const load = (extra: string) => loadConfig({ configPath: writeConfig(base + extra), env: {} });
+
+    it.each([
+      ["server:\n"],
+      ["eval:\n"],
+      ["eval:\n  judge:\n"],
+      ["eval:\n  judge:\n    # enabled: false\n    # model: openrouter/openai/gpt-4o-mini\n"],
+      ["eval:\n  pricing:\n"],
+      ["eval:\n  allowedModels:\n"],
+      ["eval:\n  judge:\n  pricing:\n  allowedModels:\n  concurrency: 2\n"],
+      ["database:\n"],
+      ["server:\neval:\nlimits:\ndatabase:\n"],
+    ])("%j loads with the defaults", (extra) => {
+      const withoutSections = load("");
+      const config = load(extra);
+      expect(config.server).toEqual(withoutSections.server);
+      expect(config.eval.judge).toEqual({ enabled: false });
+      expect(config.eval.pricing).toEqual({});
+      expect(config.eval.allowedModels).toEqual([]);
+      expect(config.eval.concurrency).toBe(extra.includes("concurrency: 2") ? 2 : 4);
+      expect(config.database).toEqual(withoutSections.database);
+      expect(config.limits).toEqual(withoutSections.limits);
+    });
+
+    it("keeps the values that are set next to an empty header", () => {
+      const config = load("eval:\n  judge:\n    enabled: true\n    model: judge-model\n  pricing:\n");
+      expect(config.eval.judge).toMatchObject({ enabled: true, model: "judge-model" });
+      expect(config.eval.pricing).toEqual({});
+    });
+
+    it.each([
+      ["provider", "provider:\ntasks:\n  general:\n    model: m\nusage:\n  baseUrl: http://localhost:4000\n"],
+      ["tasks", "provider:\n  baseUrl: http://localhost:4000\ntasks:\nusage:\n  baseUrl: http://localhost:4000\n"],
+      ["usage", "provider:\n  baseUrl: http://localhost:4000\ntasks:\n  general:\n    model: m\nusage:\n"],
+    ])("an empty required %s header still stops startup", (name, yaml) => {
+      expect(() => loadConfig({ configPath: writeConfig(yaml), env: {} })).toThrow(new RegExp(`- ${name}: `));
+    });
+
+    it.each([
+      ["database:\n  path:\n", "database.path"],
+      ["eval:\n  judge:\n    enabled:\n", "eval.judge.enabled"],
+      ["eval:\n  concurrency:\n", "eval.concurrency"],
+      ["eval:\n  pricing:\n    some-model:\n", "eval.pricing.some-model"],
+      ["server:\n  name:\n", "server.name"],
+    ])("an empty value under a header (%j) is still an error", (extra, path) => {
+      expect(() => load(extra)).toThrow(`- ${path}: `);
+    });
+  });
 });

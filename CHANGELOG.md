@@ -12,6 +12,7 @@ All notable changes are recorded in this file. The format follows the
 
 ### Fixed
 - An empty `limits:` header in `config.yaml` (for example the commented example block uncommented without its lines) no longer stops startup with "expected object, received null"; it sets nothing, like a missing block. An empty value under it (`maxTokensPerCall:` with nothing after it) still stops startup.
+- The same now holds for the other optional sections of `config.yaml`: an empty `server:`, `eval:`, `eval.judge:`, `eval.pricing:`, `eval.allowedModels:` or `database:` header (for example `pricing:` after deleting the example prices, or `judge:` with all its lines commented out) uses the defaults instead of stopping startup with "expected object/record/array, received null". An empty required header (`provider:`, `tasks:`, `usage:`) and an empty value under a header (`path:`, `concurrency:`) still stop startup.
 
 ### Added
 - The cost limits can now be tightened without editing the code: the `limits` section of `config.yaml` (`maxTokensPerCall`, `maxCallsPerEvalRun`, `dailyTokenBudget`) or the environment variables `ROUTER_MAX_TOKENS_PER_CALL`, `ROUTER_MAX_CALLS_PER_EVAL_RUN` and `ROUTER_DAILY_TOKEN_BUDGET`. They can only lower a limit: the constants in `src/lib/limits.ts` stay as absolute ceilings, and a higher value, a value that is not a positive integer or an unknown key under `limits` stops startup with exit code 1. If both sources set a limit, the lower value applies. Without these settings nothing changes.

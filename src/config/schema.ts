@@ -5,6 +5,15 @@ import { MAX_TIMEOUT_MS, MAX_TOKENS_PER_CALL } from "../lib/limits.js";
 /**
  * Yhden tehtävätyypin reititys: ensisijainen malli ja valinnainen varamalli.
  */
+/**
+ * An empty optional header in YAML (`pricing:` with every entry deleted, or
+ * `judge:` with every line commented out) parses as null. It sets nothing, so
+ * it means the same as a missing section: the default applies. Required
+ * sections (provider, tasks, usage) still fail on null.
+ */
+const nullAsAbsent = <T extends z.ZodType>(schema: T) =>
+  z.preprocess((raw) => (raw === null ? undefined : raw), schema);
+
 export const ModelRouteSchema = z.object({
   model: z.string().min(1, "malli on pakollinen"),
   fallbackModel: z.string().min(1).optional(),
@@ -61,9 +70,9 @@ export const ModelPricingSchema = z.object({
 export type ModelPricing = z.infer<typeof ModelPricingSchema>;
 
 export const EvalConfigSchema = z.object({
-  judge: EvalJudgeConfigSchema.default({ enabled: false }),
+  judge: nullAsAbsent(EvalJudgeConfigSchema.default({ enabled: false })),
   // Valinnainen hinnasto $/miljoona tokenia eval-raportin hinta-arviota varten
-  pricing: z.record(z.string(), ModelPricingSchema).default({}),
+  pricing: nullAsAbsent(z.record(z.string(), ModelPricingSchema).default({})),
   // Montako (malli, prompt) -kutsua ajetaan samanaikaisesti run_eval-ajossa.
   // Nostaa läpimenoa merkittävästi isoilla prompt-sarjoilla, koska kutsut
   // odottavat pääosin verkkovastausta. Oletus 4 tasapainottaa nopeutta ja
@@ -73,7 +82,7 @@ export const EvalConfigSchema = z.object({
   // run_eval sallii oletuksena vain tasks-osion mallit (model ja fallbackModel). Tähän voi lisätä
   // vertailuun muita malleja. Ilman listaa kuka tahansa tokenin haltija voisi ohjata kutsut
   // proxyn kalleimpaan malliin (katselmointi 28.10.2026, löydös 3).
-  allowedModels: z.array(z.string().min(1)).default([]),
+  allowedModels: nullAsAbsent(z.array(z.string().min(1)).default([])),
 });
 export type EvalConfig = z.infer<typeof EvalConfigSchema>;
 
@@ -103,12 +112,14 @@ export const CostLimitsConfigSchema = z.strictObject({
 });
 
 export const AppConfigSchema = z.object({
-  server: z
-    .object({
-      name: z.string().default("mcp-model-router"),
-      version: z.string().default("0.2.0"),
-    })
-    .default({ name: "mcp-model-router", version: "0.2.0" }),
+  server: nullAsAbsent(
+    z
+      .object({
+        name: z.string().default("mcp-model-router"),
+        version: z.string().default("0.2.0"),
+      })
+      .default({ name: "mcp-model-router", version: "0.2.0" }),
+  ),
   provider: ProviderConfigSchema,
   tasks: z
     .record(z.string(), ModelRouteSchema)
@@ -116,11 +127,10 @@ export const AppConfigSchema = z.object({
       message: "config.yaml: 'tasks' must contain at least one task type",
     }),
   usage: UsageConfigSchema,
-  eval: EvalConfigSchema.prefault({ judge: { enabled: false }, pricing: {} }),
-  // An empty `limits:` header (YAML null, e.g. the example block uncommented
-  // without its children) sets nothing, so it means the same as no block. An
-  // empty value under it is still an error: see costLimit.
-  limits: z.preprocess((raw) => (raw === null ? undefined : raw), CostLimitsConfigSchema.optional()),
-  database: DatabaseConfigSchema.default({ path: "./data/mcp-model-router.sqlite" }),
+  eval: nullAsAbsent(EvalConfigSchema.prefault({ judge: { enabled: false }, pricing: {} })),
+  // An empty `limits:` header (e.g. the example block uncommented without its
+  // children) sets nothing. An empty value under it is still an error: see costLimit.
+  limits: nullAsAbsent(CostLimitsConfigSchema.optional()),
+  database: nullAsAbsent(DatabaseConfigSchema.default({ path: "./data/mcp-model-router.sqlite" })),
 });
 export type AppConfig = z.infer<typeof AppConfigSchema>;
